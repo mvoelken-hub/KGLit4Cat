@@ -5862,7 +5862,7 @@ class ChatModelAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             FakeStatusError("unauthorized", 401),
         )
         self.assertIn("status code 401", unauthorized)
-        self.assertIn("simone signin-ollama", unauthorized)
+        self.assertIn("kglit4cat signin-ollama", unauthorized)
 
         quota = chat_model_unavailable_message(
             "gemma4:31b-cloud",
@@ -5873,7 +5873,7 @@ class ChatModelAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
         unreachable = chat_model_unavailable_message("chat", ConnectionError("refused"))
         self.assertIn("could not be reached", unreachable)
-        self.assertIn("simone status", unreachable)
+        self.assertIn("kglit4cat status", unreachable)
 
     async def test_initial_context_preflight_failure_raises_before_task_or_cleanup(self):
         service, task_registry, output_repository = make_service([], with_initial_context=False)

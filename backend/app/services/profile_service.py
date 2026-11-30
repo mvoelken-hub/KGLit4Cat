@@ -289,7 +289,7 @@ class ProfileService:
             schema_url,
             headers={
                 "Accept": "application/yaml, application/x-yaml, application/json, text/yaml, text/plain",
-                "User-Agent": "SIMONE-profile-registration",
+                "User-Agent": "KGLit4Cat-profile-registration",
             },
         )
         try:

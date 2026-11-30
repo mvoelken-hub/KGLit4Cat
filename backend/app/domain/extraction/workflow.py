@@ -46,22 +46,22 @@ def chat_model_unavailable_message(model: str | None, exc: BaseException) -> str
     if status_code == 401:
         hint = (
             "Ollama Cloud rejected the request as unauthorized. "
-            "Run `simone signin-ollama` once for this Ollama data volume."
+            "Run `kglit4cat signin-ollama` once for this Ollama data volume."
         )
     elif status_code == 402:
         hint = (
             "Ollama Cloud usage credits are exhausted. Add credits or set "
-            "OLLAMA_CHAT_MODEL to a local model (`simone models`)."
+            "OLLAMA_CHAT_MODEL to a local model (`kglit4cat models`)."
         )
     elif status_code == 404:
         hint = (
             "The model is not available on the Ollama host. Pull it first "
-            "(`simone models` or `ollama pull <model>`)."
+            "(`kglit4cat models` or `ollama pull <model>`)."
         )
     elif status_code is None:
-        hint = "Ollama could not be reached. Check `simone status` and the Ollama container."
+        hint = "Ollama could not be reached. Check `kglit4cat status` and the Ollama container."
     else:
-        hint = "Check `simone status` and the Ollama logs."
+        hint = "Check `kglit4cat status` and the Ollama logs."
     code_label = f" (status code {status_code})" if status_code is not None else ""
     return f"Chat model {model_label} is unavailable{code_label}: {detail} {hint}"
 

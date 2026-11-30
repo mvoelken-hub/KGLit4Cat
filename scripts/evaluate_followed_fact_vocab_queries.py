@@ -1,4 +1,4 @@
-"""Run synthetic followed-fact vocabulary queries against the SIMONE API.
+"""Run synthetic followed-fact vocabulary queries against the KGLit4Cat API.
 
 The queries mirror the vocabulary-query shape produced by the grounding stage,
 but they are intentionally synthetic. They answer the diagnostic question:
@@ -224,7 +224,7 @@ def run(args: argparse.Namespace) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--api-base", default=DEFAULT_API_BASE, help="SIMONE API base URL.")
+    parser.add_argument("--api-base", default=DEFAULT_API_BASE, help="KGLit4Cat API base URL.")
     parser.add_argument("--top-k", type=int, default=12, help="Vector and fulltext top-k.")
     parser.add_argument("--max-hops", type=int, default=1, help="Vocabulary graph traversal hops.")
     parser.add_argument("--print-top", type=int, default=5, help="Number of top seeds to print per fact.")

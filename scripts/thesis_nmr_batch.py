@@ -190,7 +190,7 @@ class ApiError(RuntimeError):
     pass
 
 
-class SimoneApiClient:
+class KGLit4CatApiClient:
     def __init__(self, base_url: str, timeout_seconds: int = 60):
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
@@ -211,7 +211,7 @@ class SimoneApiClient:
         return self._request("PATCH", path, json_body=json_body)
 
     def upload_zip(self, path: str, zip_path: Path) -> Any:
-        boundary = f"----SIMONEBatch{int(time.time() * 1000)}"
+        boundary = f"----KGLit4CatBatch{int(time.time() * 1000)}"
         body = self._multipart_body(boundary=boundary, field_name="file", file_path=zip_path)
         headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
         return self._request("POST", path, body=body, headers=headers)
@@ -271,7 +271,7 @@ class BatchRunner:
     def __init__(
         self,
         *,
-        client: SimoneApiClient,
+        client: KGLit4CatApiClient,
         datasets_dir: Path,
         runtime_output_dir: Path,
         profile_identifier: str,
@@ -697,7 +697,7 @@ def print_dry_run(plan: list[PlannedRun], *, base_url: str) -> None:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the thesis 1H-NMR SIMONE batch via public API endpoints.")
+    parser = argparse.ArgumentParser(description="Run the thesis 1H-NMR KGLit4Cat batch via public API endpoints.")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
     parser.add_argument("--datasets-dir", type=Path, default=DEFAULT_DATASETS_DIR)
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
@@ -728,7 +728,7 @@ def main(argv: list[str] | None = None) -> int:
         print_dry_run(plan, base_url=args.base_url)
         return 0
 
-    client = SimoneApiClient(args.base_url)
+    client = KGLit4CatApiClient(args.base_url)
     client.get("/api/v1/health")
     runner = BatchRunner(
         client=client,

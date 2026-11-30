@@ -393,7 +393,7 @@ export function OllamaSettingsPanel({
               </div>
 
               {localMessage && <p className="muted">{localMessage}</p>}
-              <p className="muted">ℹ️ Runtime edits affect future SIMONE calls only and reset when the API restarts.</p>
+              <p className="muted">ℹ️ Runtime edits affect future KGLit4Cat calls only and reset when the API restarts.</p>
             </div>
           </div>
         </div>

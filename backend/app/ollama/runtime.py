@@ -293,7 +293,7 @@ async def ollama_config_payload(settings: Settings, ollama_client: OllamaClientW
         },
         "diagnostics": diagnose_ollama_runtime(chat_model, embedding_model, running),
         "warnings": [
-            "Runtime changes apply only to future SIMONE calls and reset when the API restarts.",
+            "Runtime changes apply only to future KGLit4Cat calls and reset when the API restarts.",
             "Lower context length or chunks per turn when average input tokens approach the input budget.",
             "Use embedding_num_gpu=0 or a lower embedding batch size if embeddings cause repeated GPU offloads.",
         ],

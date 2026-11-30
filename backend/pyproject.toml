@@ -1,5 +1,5 @@
 [project]
-name = "SIMONE"
+name = "KGLit4Cat"
 version = "0.1.0"
 description = "My thesis work contributes an automated extraction approach that turns heterogeneous catalysis research data into structured, reusable, and FAIR-compliant datasets."
 readme = "README.md"
@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.scripts]
-simone = "app.cli:app"
+kglit4cat = "app.cli:app"
 
 [dependency-groups]
 dev = [

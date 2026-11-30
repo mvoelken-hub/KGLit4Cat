@@ -2165,7 +2165,7 @@ class WorkflowService(
         return (
             f"Initial file understanding failed for all {failed_files} text-extractable file(s), "
             "so chunk evidence extraction cannot start."
-            f"{reason_text} Fix the chat model (see `simone status`) and rerun initial file understanding."
+            f"{reason_text} Fix the chat model (see `kglit4cat status`) and rerun initial file understanding."
         )
 
     def _load_warnings_or_empty(self, data_package_id: str) -> list[str]:

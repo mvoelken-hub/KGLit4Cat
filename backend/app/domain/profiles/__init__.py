@@ -24,15 +24,15 @@ from rdflib.namespace import RDF
 
 
 PROFILE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-JSONLD_DOCUMENT_BASE_IRI = "urn:simone:document/"
-# URI schemes accepted as-is in exported RDF. Local SIMONE ids such as
+JSONLD_DOCUMENT_BASE_IRI = "urn:kglit4cat:document/"
+# URI schemes accepted as-is in exported RDF. Local KGLit4Cat ids such as
 # "<package>:activity:<slug>" would otherwise be read as an IRI with the
 # package id as scheme; those are rebased onto JSONLD_DOCUMENT_BASE_IRI.
 GLOBAL_IRI_SCHEMES = frozenset({"http", "https", "urn", "mailto", "doi", "info", "tag", "ftp", "did"})
 # Characters rdflib rejects in IRIs (besides whitespace and control characters).
 IRI_UNSAFE_CHARACTERS = frozenset('<>"{}|\\^`')
 # A value in an @id-coerced slot that reads as an IRI reference: an absolute
-# IRI, a CURIE or a SIMONE id such as "<package>:activity:<slug>".
+# IRI, a CURIE or a KGLit4Cat id such as "<package>:activity:<slug>".
 IRI_REFERENCE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9+.\-_]*:\S+")
 DEFAULT_ENRICHABLE_FIELD_CANDIDATES = frozenset(
     {"type", "has_quantity_type", "unit"}
@@ -597,9 +597,9 @@ def literalize_free_text_references(
 
     The context reads a string in an @id-coerced slot (e.g. ``unit``) as an IRI
     reference, so an ungrounded value such as ``"nm"`` became the fabricated
-    node ``<urn:simone:document/nm>``, ``"m^2/g"`` an IRI Turtle cannot
+    node ``<urn:kglit4cat:document/nm>``, ``"m^2/g"`` an IRI Turtle cannot
     serialize, and every value with a space collapsed onto the document base
-    IRI. Values that look like an IRI, CURIE or SIMONE id, or that name a node
+    IRI. Values that look like an IRI, CURIE or KGLit4Cat id, or that name a node
     of the document, stay references (IRI-unsafe characters percent-encoded);
     anything else becomes a ``{"@value": ...}`` literal.
     """
@@ -670,7 +670,7 @@ def assign_positional_ids(
     """Return a copy of ``document`` where every object without an id gets one.
 
     The id is derived from the object's position, e.g.
-    ``urn:simone:document/genid/<root-id>/was_generated_by/0/realized_plan``,
+    ``urn:kglit4cat:document/genid/<root-id>/was_generated_by/0/realized_plan``,
     so repeated exports of the same document yield identical RDF instead of
     random blank-node or skolem IRIs.
     """

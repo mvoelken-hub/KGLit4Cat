@@ -178,7 +178,7 @@ export function ChunkingStatusPanel({
     : status === 'completed'
       ? 'Embedding already ran over retained text-line windows; saved chunks are shown below.'
       : 'Nothing is being embedded right now.';
-  const pipelineDetail = 'During semantic chunking, SIMONE filters noisy lines, combines each retained line with neighboring retained lines, embeds those windows, then uses adjacent embedding distances to choose chunk breakpoints.';
+  const pipelineDetail = 'During semantic chunking, KGLit4Cat filters noisy lines, combines each retained line with neighboring retained lines, embeds those windows, then uses adjacent embedding distances to choose chunk breakpoints.';
 
   return (
     <div className={`chunking-status-panel ${isRunning ? 'running' : status}`}>
