@@ -1,30 +1,45 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from fastapi import UploadFile
+from rdflib import Graph
 
 from app.domain.profiles import (
     JsonLdExportResult,
     ProfileAlreadyExistsError,
     ProfileManifest,
+    ProfileDocumentExport,
     ProfileNotFoundError,
     ProfileSourceError,
     ProfileValidationResult,
     export_document_to_jsonld,
+    export_profile_document,
+    generate_jsonld_context,
     generate_profile_artifacts,
+    generate_shacl_shapes,
     validate_document_against_profile,
     validate_profile_identifier,
 )
 from app.repositories.profile_repository import ProfileRepository
 
 
+logger = logging.getLogger(__name__)
+
+
 class ProfileService:
     def __init__(self, profile_repository: ProfileRepository):
         self.profile_repository = profile_repository
+        # Parsed SHACL shapes per (identifier, checksum); parsing ~2k lines of
+        # Turtle on every export would dominate the export time.
+        self._shacl_shape_graphs: dict[tuple[str, str], Graph] = {}
+        self._jsonld_contexts: dict[tuple[str, str], dict] = {}
 
     async def register_profile(
         self,
@@ -102,8 +117,34 @@ class ProfileService:
         return self.profile_repository.load_merged_schema(identifier)
 
     def load_jsonld_context(self, identifier: str) -> dict:
-        self.get_profile(identifier)
-        return self.profile_repository.load_jsonld_context(identifier)
+        """JSON-LD context of the registered profile version.
+
+        The context is regenerated once per process from the merged schema, so
+        profiles registered before a context generator fix (e.g. the SHACL
+        alignment in generate_jsonld_context) pick it up; a changed context is
+        persisted. If regeneration fails, the stored context is used.
+        """
+        manifest = self.get_profile(identifier)
+        cache_key = (identifier, manifest.checksum)
+        cached = self._jsonld_contexts.get(cache_key)
+        if cached is not None:
+            return cached
+        stored = self.profile_repository.load_jsonld_context(identifier)
+        try:
+            with TemporaryDirectory() as temporary_directory:
+                merged_schema_path = Path(temporary_directory) / "merged_schema.yaml"
+                merged_schema_path.write_text(
+                    self.profile_repository.load_merged_schema(identifier),
+                    encoding="utf-8",
+                )
+                context = generate_jsonld_context(merged_schema_path)
+        except Exception:
+            logger.warning("Regenerating the JSON-LD context of profile %s failed; using the stored one", identifier, exc_info=True)
+            context = stored
+        if context != stored:
+            self.profile_repository.save_jsonld_context(identifier, context)
+        self._jsonld_contexts[cache_key] = context
+        return context
 
     def validate_document(
         self,
@@ -119,6 +160,31 @@ class ProfileService:
             target_class=manifest.target_class,
         )
 
+    def load_shacl_shape_graph(self, identifier: str) -> Graph:
+        """SHACL shapes of the registered profile version.
+
+        Profiles registered before shapes were stored get them generated once
+        from their merged schema and persisted next to the other artifacts.
+        """
+        manifest = self.get_profile(identifier)
+        cache_key = (identifier, manifest.checksum)
+        cached = self._shacl_shape_graphs.get(cache_key)
+        if cached is not None:
+            return cached
+        shapes = self.profile_repository.load_shacl_shapes(identifier)
+        if shapes is None:
+            with TemporaryDirectory() as temporary_directory:
+                merged_schema_path = Path(temporary_directory) / "merged_schema.yaml"
+                merged_schema_path.write_text(
+                    self.profile_repository.load_merged_schema(identifier),
+                    encoding="utf-8",
+                )
+                shapes = generate_shacl_shapes(merged_schema_path)
+            self.profile_repository.save_shacl_shapes(identifier, shapes)
+        graph = Graph().parse(data=shapes, format="turtle")
+        self._shacl_shape_graphs[cache_key] = graph
+        return graph
+
     def export_jsonld(
         self,
         *,
@@ -126,12 +192,41 @@ class ProfileService:
         document: dict,
     ) -> JsonLdExportResult:
         manifest = self.get_profile(identifier)
-        jsonld_context = self.profile_repository.load_jsonld_context(identifier)
+        jsonld_context = self.load_jsonld_context(identifier)
         return export_document_to_jsonld(
             document=document,
             jsonld_context=jsonld_context,
             target_class=manifest.target_class,
+            json_schema=self.profile_repository.load_json_schema(identifier),
         )
+
+    def export_document_formats(
+        self,
+        *,
+        identifier: str,
+        document: dict,
+    ) -> ProfileDocumentExport:
+        manifest = self.get_profile(identifier)
+        jsonld_context = self.load_jsonld_context(identifier)
+        # A shapes problem must only cost the SHACL report, never the documents.
+        shacl_error: str | None = None
+        try:
+            shacl_shapes: Graph | None = self.load_shacl_shape_graph(identifier)
+        except Exception as exc:
+            shacl_shapes = None
+            shacl_error = f"SHACL shapes unavailable: {type(exc).__name__}: {exc}"
+        export = export_profile_document(
+            document=document,
+            jsonld_context=jsonld_context,
+            target_class=manifest.target_class,
+            json_schema=self.profile_repository.load_json_schema(identifier),
+            shacl_shapes=shacl_shapes,
+            profile_identifier=identifier,
+            profile_version=manifest.version,
+        )
+        if shacl_error is not None:
+            export.errors["shacl"] = shacl_error
+        return export
 
     async def _load_schema_from_upload(
         self,
