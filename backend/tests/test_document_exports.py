@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import yaml
 from fastapi.testclient import TestClient
-from rdflib import Graph, Namespace, URIRef
-from rdflib.namespace import RDF
+from rdflib import Graph, Literal, Namespace, URIRef
+from rdflib.namespace import DCTERMS, RDF
 
 from app.core.config import Settings
 from app.domain.extraction import (
@@ -37,6 +37,8 @@ from test_extraction_profiles import make_artifacts
 
 
 PROV = Namespace("http://www.w3.org/ns/prov#")
+SCHEMA = Namespace("http://schema.org/")
+QUDT = Namespace("http://qudt.org/schema/qudt/")
 
 NESTED_PROFILE_SCHEMA = """
 id: https://example.org/nested-profile
@@ -367,6 +369,192 @@ class SchemaAwareExportTests(unittest.TestCase):
             self.assertTrue(shapes_file.exists())
             self.assertGreater(len(graph), 0)
             self.assertIs(service.load_shacl_shape_graph("nested-profile"), graph)
+
+
+# Mirrors dca-ap-plus: DefinedTerm renames title via slot_usage and has a
+# uriorcurie attribute; unit is an IRI slot (class range) like qudt:unit.
+TERM_PROFILE_SCHEMA = """
+id: https://example.org/term-profile
+name: term_profile
+imports:
+  - linkml:types
+prefixes:
+  linkml: https://w3id.org/linkml/
+  ex: https://example.org/
+  dcat: http://www.w3.org/ns/dcat#
+  dcterms: http://purl.org/dc/terms/
+  schema: http://schema.org/
+  qudt: http://qudt.org/schema/qudt/
+default_prefix: ex
+default_range: string
+slots:
+  id:
+    identifier: true
+    range: uriorcurie
+  title:
+    slot_uri: dcterms:title
+  type:
+    slot_uri: dcterms:type
+    range: DefinedTerm
+    inlined: true
+  unit:
+    slot_uri: qudt:unit
+    range: DefinedTerm
+    multivalued: true
+classes:
+  Dataset:
+    class_uri: dcat:Dataset
+    slots:
+      - id
+      - title
+      - type
+      - unit
+  DefinedTerm:
+    class_uri: schema:DefinedTerm
+    slots:
+      - id
+      - title
+    slot_usage:
+      title:
+        slot_uri: schema:name
+    attributes:
+      from_CV:
+        slot_uri: schema:inDefinedTermSet
+        range: uriorcurie
+""".strip()
+
+TERM_DOCUMENT = {
+    "id": "pkg:dataset",
+    "title": "Dataset",
+    "type": {
+        "id": "https://w3id.org/voc4cat/0000123",
+        "title": "catalysis",
+        "from_CV": "https://w3id.org/voc4cat/",
+    },
+}
+
+
+def make_term_artifacts():
+    return generate_profile_artifacts(
+        identifier="term-profile",
+        source_schema=TERM_PROFILE_SCHEMA,
+        source="term.yaml",
+        source_type="upload",
+        schema_file_name="term.yaml",
+        target_class="Dataset",
+        version="1.0.0",
+    )
+
+
+class IriSlotExportTests(unittest.TestCase):
+    def setUp(self):
+        self.artifacts = make_term_artifacts()
+        assert self.artifacts.shacl_shapes is not None
+        self.shapes = Graph().parse(data=self.artifacts.shacl_shapes, format="turtle")
+
+    def _export(self, document):
+        return export_profile_document(
+            document=document,
+            jsonld_context=self.artifacts.jsonld_context,
+            target_class="Dataset",
+            json_schema=self.artifacts.json_schema,
+            shacl_shapes=self.shapes,
+        )
+
+    def test_context_follows_class_specific_slot_uris_and_iri_ranges(self):
+        context = self.artifacts.jsonld_context["@context"]
+
+        self.assertEqual(context["DefinedTerm"]["@context"]["title"]["@id"], "schema:name")
+        self.assertEqual(context["title"]["@id"], "dcterms:title")
+        self.assertEqual(context["from_CV"]["@type"], "@id")
+
+    def test_defined_term_conforms_to_its_closed_shape(self):
+        # gen-jsonld-context exported DefinedTerm.title as dcterms:title and
+        # from_CV as an xsd:anyURI literal; the closed shape rejected both.
+        export = self._export(TERM_DOCUMENT)
+
+        graph = Graph().parse(data=export.contents["ttl"], format="turtle")
+        term = URIRef("https://w3id.org/voc4cat/0000123")
+        self.assertIn((term, SCHEMA.name, Literal("catalysis")), graph)
+        self.assertIn((term, SCHEMA.inDefinedTermSet, URIRef("https://w3id.org/voc4cat/")), graph)
+        self.assertIn((URIRef("urn:simone:document/pkg:dataset"), DCTERMS.title, Literal("Dataset")), graph)
+        self.assertNotIn((term, DCTERMS.title, Literal("catalysis")), graph)
+        report = export.shacl_report
+        assert report is not None
+        self.assertEqual((report.conforms, report.violation_count), (True, 0), report.results)
+        self.assertTrue(graph.isomorphic(Graph().parse(data=export.contents["jsonld"], format="json-ld")))
+
+    def test_free_text_in_iri_slots_stays_a_literal(self):
+        # An ungrounded unit was resolved against the document base: "m^2/g"
+        # broke the Turtle export and values with spaces collapsed onto the base IRI.
+        units = ["m^2/g", "relative pressure (p/p0)", "nm", "http://qudt.org/vocab/unit/NanoM"]
+        export = self._export({**TERM_DOCUMENT, "unit": units})
+
+        self.assertEqual(export.errors, {})
+        graph = Graph().parse(data=export.contents["ttl"], format="turtle")
+        dataset = URIRef("urn:simone:document/pkg:dataset")
+        self.assertEqual(
+            set(graph.objects(dataset, QUDT.unit)),
+            {Literal("m^2/g"), Literal("relative pressure (p/p0)"), Literal("nm"), URIRef("http://qudt.org/vocab/unit/NanoM")},
+        )
+        self.assertNotIn(URIRef("urn:simone:document/"), set(graph.all_nodes()))
+        self.assertTrue(graph.isomorphic(Graph().parse(data=export.contents["jsonld"], format="json-ld")))
+        # The ungrounded values are reported, not silently accepted.
+        report = export.shacl_report
+        assert report is not None
+        self.assertIn("nm", {item.value for item in report.results})
+        self.assertEqual(json.loads(export.contents["json"])["unit"], units)
+
+    def test_references_to_document_nodes_stay_iris(self):
+        context = {
+            "@context": {
+                "@vocab": "https://example.org/",
+                "id": "@id",
+                "used": {"@id": "https://example.org/used", "@type": "@id"},
+            }
+        }
+        document = {
+            "id": "pkg:dataset",
+            "sample": [{"id": "sample 1", "title": "Sample"}],
+            "used": ["sample 1", "pkg:entity:other", "https://example.org/x^y", "free text"],
+        }
+
+        export = export_profile_document(document=document, jsonld_context=context, target_class="Dataset")
+
+        graph = Graph().parse(data=export.contents["ttl"], format="turtle")
+        self.assertEqual(
+            set(graph.objects(URIRef("urn:simone:document/pkg:dataset"), URIRef("https://example.org/used"))),
+            {
+                URIRef("urn:simone:document/sample%201"),
+                URIRef("urn:simone:document/pkg:entity:other"),
+                URIRef("https://example.org/x%5Ey"),
+                Literal("free text"),
+            },
+        )
+
+    def test_stored_legacy_context_is_regenerated_and_persisted(self):
+        legacy = self.artifacts.model_copy(update={"jsonld_context": {"@context": {"title": {"@id": "dcterms:title"}}}})
+        with tempfile.TemporaryDirectory() as directory:
+            repository = FileSystemProfileRepository(Path(directory))
+            repository.save_profile(legacy)
+            service = ProfileService(repository)
+
+            context = service.load_jsonld_context("term-profile")
+
+            self.assertEqual(context, self.artifacts.jsonld_context)
+            self.assertEqual(repository.load_jsonld_context("term-profile"), self.artifacts.jsonld_context)
+            self.assertIs(service.load_jsonld_context("term-profile"), context)
+
+    def test_context_regeneration_failure_falls_back_to_stored_context(self):
+        stored = {"@context": {"title": {"@id": "dcterms:title"}}}
+        with tempfile.TemporaryDirectory() as directory:
+            repository = FileSystemProfileRepository(Path(directory))
+            repository.save_profile(self.artifacts.model_copy(update={"jsonld_context": stored}))
+            with patch("app.services.profile_service.generate_jsonld_context", side_effect=RuntimeError("linkml")):
+                context = ProfileService(repository).load_jsonld_context("term-profile")
+
+            self.assertEqual(context, stored)
+            self.assertEqual(repository.load_jsonld_context("term-profile"), stored)
 
 
 class DocumentExportRepositoryTests(unittest.TestCase):

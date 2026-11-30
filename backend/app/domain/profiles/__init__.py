@@ -15,6 +15,7 @@ from linkml.generators.jsonldcontextgen import ContextGenerator
 from linkml.generators.jsonschemagen import JsonSchemaGenerator
 from linkml.generators.shaclgen import ShaclGenerator
 from linkml_runtime.dumpers import yaml_dumper
+from linkml_runtime.utils.formatutils import camelcase, underscore
 from linkml_runtime.utils.schemaview import SchemaView
 from pydantic import BaseModel, ConfigDict, Field
 from pyshacl import validate as shacl_validate
@@ -30,6 +31,9 @@ JSONLD_DOCUMENT_BASE_IRI = "urn:simone:document/"
 GLOBAL_IRI_SCHEMES = frozenset({"http", "https", "urn", "mailto", "doi", "info", "tag", "ftp", "did"})
 # Characters rdflib rejects in IRIs (besides whitespace and control characters).
 IRI_UNSAFE_CHARACTERS = frozenset('<>"{}|\\^`')
+# A value in an @id-coerced slot that reads as an IRI reference: an absolute
+# IRI, a CURIE or a SIMONE id such as "<package>:activity:<slug>".
+IRI_REFERENCE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9+.\-_]*:\S+")
 DEFAULT_ENRICHABLE_FIELD_CANDIDATES = frozenset(
     {"type", "has_quantity_type", "unit"}
 )
@@ -233,9 +237,7 @@ def generate_profile_artifacts(
                     top_class=target_class,
                 ).serialize()
             )
-            jsonld_context = json.loads(
-                ContextGenerator(str(merged_schema_path)).serialize()
-            )
+            jsonld_context = generate_jsonld_context(merged_schema_path)
         except Exception as exc:
             raise ProfileCompatibilityError(
                 f"Failed to generate profile artifacts for '{identifier}': {exc}"
@@ -281,6 +283,63 @@ def generate_shacl_shapes(merged_schema_path: Path | str) -> str:
     """Generate SHACL shapes (Turtle) for a merged LinkML schema via gen-shacl."""
 
     return ShaclGenerator(str(merged_schema_path)).serialize()
+
+
+def generate_jsonld_context(merged_schema_path: Path | str) -> dict[str, Any]:
+    """JSON-LD context for a merged LinkML schema, aligned with its SHACL shapes.
+
+    gen-jsonld-context and gen-shacl disagree in two places, so exported
+    documents violated the profile's own shapes: ``uri``/``uriorcurie`` ranges
+    became ``xsd:anyURI`` literals where the shapes require IRIs (fixed by
+    ``xsd_anyuri_as_iri``), and a ``slot_uri`` set in ``slot_usage`` is
+    ignored, e.g. ``DefinedTerm.title`` stayed ``dcterms:title`` although the
+    closed DefinedTerm shape only allows ``schema:name``. Such class-specific
+    slot URIs are added to the class's type-scoped context.
+    """
+
+    context = json.loads(
+        ContextGenerator(str(merged_schema_path), xsd_anyuri_as_iri=True).serialize()
+    )
+    context_body = context.get("@context", context)
+    if not isinstance(context_body, dict):
+        return context
+    schema_view = SchemaView(str(merged_schema_path))
+    for class_name in schema_view.all_classes():
+        class_key = camelcase(class_name)
+        class_term = context_body.get(class_key)
+        if class_term is None:
+            continue
+        scoped = class_term.get("@context", {}) if isinstance(class_term, dict) else {}
+        overrides: dict[str, Any] = {}
+        for slot in schema_view.class_induced_slots(class_name):
+            term = underscore(slot.alias or slot.name)
+            definition = scoped.get(term, context_body.get(term))
+            if slot.identifier or not slot.slot_uri or not isinstance(definition, dict):
+                continue
+            slot_iri = schema_view.expand_curie(slot.slot_uri)
+            if _expand_context_iri(definition.get("@id", term), context_body) == slot_iri:
+                continue
+            prefix = slot.slot_uri.partition(":")[0]
+            overrides[term] = {
+                **definition,
+                "@id": slot.slot_uri if prefix in context_body else slot_iri,
+            }
+        if overrides:
+            if not isinstance(class_term, dict):
+                class_term = {"@id": class_term}
+            context_body[class_key] = {**class_term, "@context": {**scoped, **overrides}}
+    return context
+
+
+def _expand_context_iri(value: str, context_body: dict[str, Any]) -> str:
+    prefix, separator, suffix = value.partition(":")
+    if not separator:
+        vocab = context_body.get("@vocab")
+        return f"{vocab}{value}" if isinstance(vocab, str) else value
+    namespace = context_body.get(prefix)
+    if isinstance(namespace, dict):
+        namespace = namespace.get("@id")
+    return f"{namespace}{suffix}" if isinstance(namespace, str) else value
 
 
 def validate_graph_against_shacl(
@@ -406,10 +465,14 @@ def export_document_to_jsonld(
     # Positional ids are percent-encoded already; encoding afterwards keeps the
     # root id and the genid prefix derived from it consistent.
     clean_document = encode_iri_unsafe_ids(
-        document=assign_positional_ids(
-            document=clean_document,
+        document=literalize_free_text_references(
+            document=assign_positional_ids(
+                document=clean_document,
+                id_keys=id_keys,
+                base_iri=JSONLD_DOCUMENT_BASE_IRI,
+            ),
+            context_body=context_body,
             id_keys=id_keys,
-            base_iri=JSONLD_DOCUMENT_BASE_IRI,
         ),
         id_keys=id_keys,
     )
@@ -520,6 +583,71 @@ def encode_iri_unsafe_ids(
             for item in value:
                 visit(item)
 
+    visit(copy)
+    return copy
+
+
+def literalize_free_text_references(
+    *,
+    document: dict[str, Any],
+    context_body: Any,
+    id_keys: frozenset[str],
+) -> dict[str, Any]:
+    """Return a copy of ``document`` where free text in @id-coerced slots stays a literal.
+
+    The context reads a string in an @id-coerced slot (e.g. ``unit``) as an IRI
+    reference, so an ungrounded value such as ``"nm"`` became the fabricated
+    node ``<urn:simone:document/nm>``, ``"m^2/g"`` an IRI Turtle cannot
+    serialize, and every value with a space collapsed onto the document base
+    IRI. Values that look like an IRI, CURIE or SIMONE id, or that name a node
+    of the document, stay references (IRI-unsafe characters percent-encoded);
+    anything else becomes a ``{"@value": ...}`` literal.
+    """
+
+    definitions = context_body if isinstance(context_body, dict) else {}
+    node_ids: set[str] = set()
+
+    def collect_ids(value: Any) -> None:
+        if isinstance(value, dict):
+            node_ids.update(item for key, item in value.items() if key in id_keys and isinstance(item, str))
+            for item in value.values():
+                collect_ids(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect_ids(item)
+
+    def reference_or_literal(value: str) -> str | dict[str, str]:
+        if value in node_ids or IRI_REFERENCE_PATTERN.fullmatch(value):
+            return _encode_iri_unsafe_characters(value)
+        return {"@value": value}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                visit(item)
+            return
+        if not isinstance(value, dict):
+            return
+        # JSON-LD 1.1 type-scoped contexts apply to the node's own terms only.
+        node_types = value.get("@type")
+        scoped_contexts = [
+            definition["@context"]
+            for type_name in (node_types if isinstance(node_types, list) else [node_types])
+            if isinstance(type_name, str)
+            and isinstance(definition := definitions.get(type_name), dict)
+            and isinstance(definition.get("@context"), dict)
+        ]
+        for key, item in value.items():
+            term = next((scoped[key] for scoped in scoped_contexts if key in scoped), definitions.get(key))
+            if isinstance(term, dict) and term.get("@type") == "@id":
+                if isinstance(item, str):
+                    value[key] = reference_or_literal(item)
+                elif isinstance(item, list):
+                    value[key] = [reference_or_literal(element) if isinstance(element, str) else element for element in item]
+            visit(value[key])
+
+    copy = deepcopy(document)
+    collect_ids(copy)
     visit(copy)
     return copy
 
@@ -654,18 +782,27 @@ def _range_class_name(property_schema: Any) -> str | None:
 
 
 def _rebase_local_iris(graph: Graph, base_iri: str) -> Graph:
-    """Rebase subject/object IRIs whose scheme is not a global IRI scheme."""
+    """Rebase subject/object IRIs whose scheme is not a global IRI scheme.
+
+    IRI-unsafe characters left in any IRI are percent-encoded as well, so a
+    single odd value can never make the Turtle serialization fail.
+    """
 
     def rebase(term: Any) -> Any:
         if isinstance(term, URIRef):
             scheme = str(term).split(":", 1)[0].lower()
             if scheme not in GLOBAL_IRI_SCHEMES:
                 return URIRef(base_iri + quote(str(term), safe=":/#?&=@!$'()*+,;-._~%"))
+            return encode(term)
         return term
+
+    def encode(term: URIRef) -> URIRef:
+        encoded = _encode_iri_unsafe_characters(str(term))
+        return term if encoded == str(term) else URIRef(encoded)
 
     rebased = Graph(namespace_manager=graph.namespace_manager)
     for subject, predicate, obj in graph:
-        rebased.add((rebase(subject), predicate, rebase(obj)))
+        rebased.add((rebase(subject), encode(predicate) if isinstance(predicate, URIRef) else predicate, rebase(obj)))
     return rebased
 
 

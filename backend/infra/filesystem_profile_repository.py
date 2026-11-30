@@ -73,6 +73,9 @@ class FileSystemProfileRepository:
     def load_jsonld_context(self, identifier: str) -> dict[str, Any]:
         return self._read_required_json(identifier, JSONLD_CONTEXT_FILE)
 
+    def save_jsonld_context(self, identifier: str, context: dict[str, Any]) -> None:
+        self._write_json(self._profile_dir(identifier) / JSONLD_CONTEXT_FILE, context)
+
     def load_shacl_shapes(self, identifier: str) -> str | None:
         """SHACL shapes (Turtle), or None for profiles registered before shapes were stored."""
         path = self._profile_dir(identifier) / SHACL_SHAPES_FILE

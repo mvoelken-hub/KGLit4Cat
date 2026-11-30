@@ -25,6 +25,9 @@ class ProfileRepository(Protocol):
     def load_jsonld_context(self, identifier: str) -> dict[str, Any]:
         ...
 
+    def save_jsonld_context(self, identifier: str, context: dict[str, Any]) -> None:
+        ...
+
     def load_shacl_shapes(self, identifier: str) -> str | None:
         ...
 
