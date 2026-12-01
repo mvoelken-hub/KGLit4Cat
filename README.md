@@ -1,24 +1,26 @@
-# Semantic Inference Module for Ontology-driven Node Extraction (SIMONE)
+# KGLit4Cat
 
-This workflow is an automated extraction approach that turns heterogeneous catalysis research data into structured, reusable, and FAIR-compliant datasets. SIMONE will be implemented as the metadata extraction part in the KGLit4Cat service (https://nfdi4cat.org/Services/KGLit4Cat.html) for automated knowledge graph creation. 
+KGLit4Cat is an automated extraction workflow that turns heterogeneous catalysis research data into structured, reusable, and FAIR-compliant datasets. It provides the metadata extraction part of the [KGLit4Cat service](https://nfdi4cat.org/Services/KGLit4Cat.html) for automated knowledge graph creation.
 
 ## Research Context
 
 Catalysis research generates heterogeneous experimental data, supporting documents, and domain-specific terminology that are difficult to translate into structured, reusable metadata by hand. This creates friction for documentation, dataset reuse, and later semantic integration with broader research-data infrastructures.
 
-Within the thesis context, this prototype explores whether large language models can support that translation process when combined with explicit workflow artifacts and vocabulary-based grounding. The goal is not to replace expert judgment, but to make metadata construction more traceable, reviewable, and semantically richer than ad-hoc manual extraction alone.
+KGLit4Cat explores how large language models can support that translation when they are combined with explicit workflow artifacts and vocabulary-based grounding. The goal is not to replace expert judgment, but to make metadata construction more traceable, reviewable, and semantically richer than ad-hoc manual extraction alone.
 
-## Prototype Objective
+## Workflow Overview
 
-The prototype aims to turn an uploaded dataset archive into a progressively refined metadata representation. It does this by extracting document content, deriving artifact context from the source material, generating an initial metadata draft, refining that draft iteratively, and enriching selected fields with vocabulary-backed semantic references.
+KGLit4Cat turns an uploaded dataset archive into a progressively refined metadata representation. It extracts document content, derives context from the source material, generates a metadata draft for a registered profile, refines that draft, and enriches selected fields with vocabulary-backed semantic references.
 
-The active backend workflow is evidence extraction, profile draft construction and validation, optional curation, final vocabulary grounding, and result persistence. Vocabulary grounding operates on fields already placed in the profile draft; it is the last enrichment step before the final result is saved. Some older "initial draft" and "patch review" names still exist in the frontend for compatibility, but manual patch review is no longer the active backend pipeline.
+The web UI shows the workflow as five steps:
 
-The framework-independent workflow core is developed separately as
-[PARSE4Cat](https://github.com/smnclmns/PARSE4Cat). It defines preprocessing,
-analysis, RDF construction, and semantic-enrichment boundaries without changing
-the active FastAPI workflow. Backend adapters can adopt that package one stage
-at a time before the current service business logic is replaced.
+1. **Upload and chunking:** store the dataset ZIP, inspect its files, and split text-extractable content into semantic or fixed-token chunks.
+2. **Initial file understanding:** summarize and rank the files and build a profile-independent overview that guides the extraction.
+3. **Chunk evidence extraction:** collect validated evidence notes from every chunk.
+4. **Generated and curated profile:** project the evidence into a draft document for the registered profile, validate it, and optionally curate it.
+5. **Grounding and validation:** replace free-text values with vocabulary terms, validate the result, and save it for export.
+
+Vocabulary grounding operates on fields already placed in the profile draft; it is the last enrichment step before the final result is saved.
 
 ## Running the App
 
@@ -27,24 +29,26 @@ at a time before the current service business logic is replaced.
 | Tool | Required for | Notes |
 |---|---|---|
 | [Docker Desktop](https://www.docker.com/get-started/) | All modes | Provides Docker Compose and runs Neo4j, Ollama, API, and frontend containers. |
-| [uv](https://docs.astral.sh/uv/getting-started/installation/) | All modes | Used by the `simone` CLI wrapper and the local development API. |
-| [Node.js + npm](https://nodejs.org/) | Optional | Only needed if you want to run the frontend locally with hot reload. Without npm, `simone dev` falls back to the Docker frontend. |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | All modes | Used by the `kglit4cat` CLI wrapper and the local development API. |
+| [Node.js + npm](https://nodejs.org/) | Optional | Only needed if you want to run the frontend locally with hot reload. Without npm, `kglit4cat dev` falls back to the Docker frontend. |
 
 ### Clone and Prepare
 
 ```bash
-git clone https://github.com/smnclmns/Semantic-Inference-Module-for-Ontology-driven-Node-Extraction-SIMONE.git
-cd Semantic-Inference-Module-for-Ontology-driven-Node-Extraction-SIMONE
+git clone https://github.com/mvoelken-hub/KGLit4Cat.git
+cd KGLit4Cat
 ```
+
+Docker Compose names images and containers after the checkout folder, for example `kglit4cat-api-1` for a checkout in `KGLit4Cat`.
 
 
 ### Environment Variables
 
-The CLI creates one `.env` file from `.env.example` and sets `APP_ENV` automatically: `simone up` runs in production mode and `simone dev` runs in development mode.
+The CLI creates one `.env` file from `.env.example` and sets `APP_ENV` automatically: `kglit4cat up` runs in production mode and `kglit4cat dev` runs in development mode.
 
 | Variable | Production default | Development default | Purpose |
 |---|---|---|---|
-| `APP_ENV` | `production` | `development` | Runtime mode. The CLI sets this automatically for `simone up` and `simone dev`. |
+| `APP_ENV` | `production` | `development` | Runtime mode. The CLI sets this automatically for `kglit4cat up` and `kglit4cat dev`. |
 | `NEO4J_HOSTNAME` | empty | empty | Optional Neo4j host override. Empty, `localhost`, or `127.0.0.1` means the CLI manages the local Neo4j Docker service. Remote values are used directly and the local service is skipped. |
 | `NEO4J_PORT` | `7687` | `7687` | Neo4j Bolt port. The API derives the full Bolt URI automatically. |
 | `NEO4J_USER` | `neo4j` | `neo4j` | Neo4j username.\* |
@@ -61,7 +65,7 @@ The CLI creates one `.env` file from `.env.example` and sets `APP_ENV` automatic
 | `SKIP_MODEL_PULL` | `false` | `true` | Override: skip pulling configured Ollama models on startup. |
 | `SKIP_INITIAL_VOCAB_IMPORT` | `false` | `true` | Override: skip importing initial vocabularies on startup. |
 
-\*Neo4j applies `NEO4J_USER` and `NEO4J_PASSWORD` only when `data/docker/neo4j/data` is initialized for the first time. If you change either value later, either update the `.env` file to match the persisted database credentials or run `simone reset-neo4j`.
+\*Neo4j applies `NEO4J_USER` and `NEO4J_PASSWORD` only when `data/docker/neo4j/data` is initialized for the first time. If you change either value later, either update the `.env` file to match the persisted database credentials or run `kglit4cat reset-neo4j`.
 
 Advanced variables usually do not need editing:
 
@@ -71,7 +75,7 @@ Advanced variables usually do not need editing:
 | `OLLAMA_FLASH_ATTENTION` | `1` | Local Ollama container Flash Attention setting. |
 | `OLLAMA_KV_CACHE_TYPE` | `q8_0` | Local Ollama container KV cache type. |
 | `OLLAMA_EMBED_NUM_GPU` | `-1` | Embedding request GPU override: `-1` auto, `0` CPU, positive values set GPU layers. |
-| `OLLAMA_CHAT_THINK` | `auto` | Chat thinking mode: `auto` (model default, no parameter sent), `on`, `off`, `low`, `medium`, `high`. Set `off` if a model loops in structured output (seen with local `gemma4:26b`). Also changeable at runtime in the Ollama settings panel or via `simone models`. |
+| `OLLAMA_CHAT_THINK` | `auto` | Chat thinking mode: `auto` (model default, no parameter sent), `on`, `off`, `low`, `medium`, `high`. Set `off` if a model loops in structured output (seen with local `gemma4:26b`). Also changeable at runtime in the Ollama settings panel or via `kglit4cat models`. |
 | `API_PROXY_TARGET` | `http://api:8000` | Backend target used by the Docker frontend nginx proxy. |
 | `VITE_API_BASE_URL` | `/api/v1` | Frontend API base path baked into the frontend build. |
 | `VITE_PROXY_TARGET` | `http://127.0.0.1:8000` | Vite dev-server API proxy target. |
@@ -83,31 +87,31 @@ Advanced variables usually do not need editing:
 | `RDF_SKOLEM_PREFIX` | `bnode` | Prefix used when skolemizing RDF blank nodes. |
 | `RDF_SKOLEM_BASE` | `http://example.org/.well-known/bnodes/` | Base URI used when skolemizing RDF blank nodes. |
 | `OLLAMA_NO_MMAP` | `0` | Local Ollama container memory-mapping setting. |
-| `SIMONE_ENV_FILE` | `.env` | Compose env-file override for the API service. |
+| `KGLIT4CAT_ENV_FILE` | `.env` | Compose env-file override for the API service. |
 
 Startup behavior is mode-specific by default. Production **pulls configured models**, **imports initial vocabularies**, and **generates missing embeddings**.
 
 Development skips those startup-heavy tasks. Advanced users can override this by adding `SKIP_INITIAL_VOCAB_IMPORT` or `SKIP_MODEL_PULL` to `.env`.
 
-The initial vocabulary list is defined in `backend/app/core/initial_vocabs.py`. Adjust `INITIAL_VOCABS` there if you want SIMONE to bootstrap a different set of vocabularies. You can inspect the active configuration with:
+The initial vocabulary list is defined in `backend/app/core/initial_vocabs.py`. Adjust `INITIAL_VOCABS` there if you want KGLit4Cat to bootstrap a different set of vocabularies. You can inspect the active configuration with:
 
 ```bash
-simone vocabs --info
+kglit4cat vocabs --info
 ```
 
 You can also bootstrap the configured vocabularies explicitly:
 
 ```bash
-simone vocabs --bootstrap
+kglit4cat vocabs --bootstrap
 ```
 
 Configured Ollama models come from `OLLAMA_EMBED_MODEL` and `OLLAMA_CHAT_MODEL` in `.env`. Run model management on the machine that hosts Ollama:
 
 ```bash
-simone models
+kglit4cat models
 ```
 
-When `.env` points to a remote Ollama host, the local SIMONE CLI only inspects that host. Pulling, removing, selecting resident models, and server-side memory tuning should be done on the Ollama host. The web UI can adjust runtime request options for future SIMONE agent calls, but it does not write `.env` or change Docker/Ollama host settings.
+When `.env` points to a remote Ollama host, the local KGLit4Cat CLI only inspects that host. Pulling, removing, selecting resident models, and server-side memory tuning should be done on the Ollama host. The web UI can adjust runtime request options for future KGLit4Cat agent calls, but it does not write `.env` or change Docker/Ollama host settings.
 
 
 ### CLI Wrappers
@@ -116,42 +120,42 @@ Run commands from the repository root:
 
 ```bash
 # Windows
-simone.bat --help
+kglit4cat.bat --help
 
 # macOS / Linux
-./simone --help
+./kglit4cat --help
 ```
 
-If your shell can resolve the wrapper as `simone`, you can use `simone` instead of `simone.bat` or `./simone`.
+If your shell can resolve the wrapper as `kglit4cat`, you can use `kglit4cat` instead of `kglit4cat.bat` or `./kglit4cat`.
 
 ### Production Mode
 
 Production mode runs the API and frontend in Docker. Neo4j and Ollama are also started as local Docker services unless `.env` points them at remote hosts. Ollama is configured with GPU acceleration by default.
 
 ```bash
-simone up
+kglit4cat up
 ```
 
 By default, `up` reuses existing images and containers. Rebuild images explicitly after Dockerfile or dependency changes:
 
 ```bash
-simone up --build
+kglit4cat up --build
 ```
 
 On machines without an NVIDIA Docker runtime, disable the GPU compose override:
 
 ```bash
-simone up --build --no-gpu
+kglit4cat up --build --no-gpu
 ```
 
-For a remote VPS run, `simone up --build` starts the full stack. The frontend is published on `http://<vps-host>:${FRONTEND_PORT}` while the API, Neo4j, and Ollama ports stay bound to the server loopback interface. Browser API requests use the frontend nginx `/api/` proxy, so no separate CORS setup is required.
+For a remote VPS run, `kglit4cat up --build` starts the full stack. The frontend is published on `http://<vps-host>:${FRONTEND_PORT}` while the API, Neo4j, and Ollama ports stay bound to the server loopback interface. Browser API requests use the frontend nginx `/api/` proxy, so no separate CORS setup is required.
 
 ### Development Mode
 
 Development mode runs the API locally with Uvicorn reload. Neo4j and Ollama run in Docker unless `.env` points them at remote hosts.
 
 ```bash
-simone dev
+kglit4cat dev
 ```
 
 If npm is installed, the frontend runs locally with Vite hot reload. If npm is missing, the CLI prints the Node.js download link and falls back to Docker frontend mode automatically.
@@ -159,37 +163,37 @@ If npm is installed, the frontend runs locally with Vite hot reload. If npm is m
 You can choose Docker frontend mode directly:
 
 ```bash
-simone dev --no-npm
+kglit4cat dev --no-npm
 ```
 
 To run the local API in the current terminal instead of opening a separate API window, use:
 
 ```bash
-simone dev -fg
+kglit4cat dev -fg
 ```
 
 With local npm frontend mode, the frontend still starts in its own window. To use the Docker frontend while keeping the API in the current terminal, combine it with Docker frontend mode:
 
 ```bash
-simone dev -fg --no-npm
+kglit4cat dev -fg --no-npm
 ```
 
 
 ### Infrastructure Mode
 
-Infrastructure mode starts only Neo4j and/or Ollama on a host machine, without the API or frontend. This is useful when you want another machine to run `simone dev` or `simone up` while connecting to these services remotely.
+Infrastructure mode starts only Neo4j and/or Ollama on a host machine, without the API or frontend. This is useful when you want another machine to run `kglit4cat dev` or `kglit4cat up` while connecting to these services remotely.
 
 On the host machine, leave `NEO4J_HOSTNAME` and `OLLAMA_HOSTNAME` empty in `.env` so the CLI starts the local Docker services:
 
 ```bash
 # Start all local infrastructure services
-simone host
+kglit4cat host
 
 # Start only Neo4j
-simone host --neo4j
+kglit4cat host --neo4j
 
 # Start only Ollama
-simone host --ollama
+kglit4cat host --ollama
 ```
 
 The command prints the `.env` values that other machines should use to connect. For example, on a Tailscale network:
@@ -201,7 +205,7 @@ OLLAMA_HOSTNAME=<my-gpu-box>
 OLLAMA_PORT=11433
 ```
 
-If both hostnames are set to remote addresses in `.env`, `simone host` exits with a message — there is nothing to start locally.
+If both hostnames are set to remote addresses in `.env`, `kglit4cat host` exits with a message — there is nothing to start locally.
 
 ### Service URLs
 
@@ -212,29 +216,47 @@ If both hostnames are set to remote addresses in `.env`, `simone host` exits wit
 | API Health | http://127.0.0.1:8000/api/v1/health |
 | Neo4j Browser | http://127.0.0.1:7474/browser/ |
 
+### Batch Runs from the CLI
+
+`kglit4cat workflow` sends dataset ZIPs through every stage of a running API (`kglit4cat up` or `kglit4cat dev`): upload, initial file understanding, chunking, evidence extraction, profile draft, and grounding. Keep the ZIPs below `data/datasets/`. Arguments can be paths relative to `data/datasets/` or the repository root, absolute paths, or glob patterns:
+
+```bash
+kglit4cat workflow "TG/TG DTA.zip" "UV Vis/UV_Vis.zip"
+kglit4cat workflow "*/*.zip" --chunking-strategy semantic --chat-model gemma4:26b
+```
+
+- `--profile` selects the registered extraction profile. Without it, the CLI uses `dcat-ap-plus` if that profile is registered, otherwise the only registered profile. If several other profiles are registered, it asks you to choose one. An unknown profile stops the run before anything is uploaded.
+- `--force-rerun` clears and rebuilds the persisted artifacts. The same ZIP always gets the same package id, so without this flag a repeated run continues with the existing artifacts. `--resume` continues from the persisted extraction context where a stage supports it.
+- `--timeout` limits each stage in seconds (default `0`: no limit). `--fail-fast` stops the batch after the first failed dataset.
+- `--all` runs every ZIP below `data/datasets/`, subfolders included. Large datasets make this a long run; pass explicit paths or a glob to run a subset.
+
+Each run writes a summary with status, result URL, and token usage per dataset to `.runtime/workflow-runs/<timestamp>.json`. `kglit4cat workflow --help` lists the chunking options.
+
 ### Complete Workflow Endpoint
 
 After the API is running and a profile is registered, one multipart endpoint can upload a ZIP package and let the backend run chunking plus extraction automatically:
 
 ```bash
-curl -X POST "http://127.0.0.1:8000/api/v1/extraction/workflows/complete" \
+curl -X POST "http://127.0.0.1:8000/api/v1/extraction/workflows" \
   -F "file=@./my-dataset.zip" \
   -F "profile_identifier=dcat-ap-plus"
 ```
 
-The endpoint returns the deterministic data package id, workflow status, and URLs for polling progress and retrieving the final result:
+The endpoint answers with `202 Accepted`, the deterministic data package, the workflow status, and the URLs for polling progress and retrieving the final result:
 
-- `GET /api/v1/extraction/run/{data_package_id}/progress`
-- `GET /api/v1/extraction/result/{data_package_id}`
+- `GET /api/v1/extraction/workflows/{data_package_id}/progress`
+- `GET /api/v1/extraction/results/{data_package_id}`
+
+Further form fields set the chunking (`chunking_strategy`, `fixed_tokens_per_chunk`, `semantic_chunking_threshold`, and others), qualitative vocabularies (`qualitative_vocab_identifiers`), and rerun behavior (`resume`, `force_rerun`). The API docs at http://127.0.0.1:8000/docs list all of them.
 
 ### Stop and Inspect
 
 ```bash
-simone status
-simone down
+kglit4cat status
+kglit4cat down
 ```
 
-`status` shows Docker containers, local dev processes, vocabulary-bootstrap jobs, API health, and service URLs. `down` stops SIMONE containers, vocabulary-bootstrap jobs, and local development API/frontend processes.
+`status` shows Docker containers, local dev processes, vocabulary-bootstrap jobs, API health, and service URLs. `down` stops KGLit4Cat containers, vocabulary-bootstrap jobs, and local development API/frontend processes.
 
 ### Output Files and Export Formats
 
@@ -242,7 +264,7 @@ Extraction outputs are written per data package below the API's output directory
 
 | Mode | Output root |
 |---|---|
-| Docker (`simone up`) | `data/docker/api/data/output/<package_id>/` |
+| Docker (`kglit4cat up`) | `data/docker/api/data/output/<package_id>/` |
 | Development | `backend/.runtime/output/<package_id>/` |
 
 Each stage writes into `<stage>/<chunking_strategy>/<model>/`, for example `profile_draft/semantic/gemma4_26b/`. `artifact_index.json` in the package root lists every artifact with its stage, strategy, model, and size.
@@ -268,8 +290,8 @@ Each stage is exported in these formats:
 The RDF graph follows the profile's LinkML schema rather than only its JSON-LD context:
 
 - Every nested object gets the `rdf:type` of its LinkML range class, taken from the profile's JSON Schema. For example, an object under `was_generated_by` with range `DataGeneratingActivity` becomes a `prov:Activity`. Without these types, SHACL shapes (selected via `sh:targetClass`) would never check nested nodes.
-- SIMONE ids such as `<package_id>:activity:<slug>` are not global IRIs. In RDF they are rebased onto `urn:simone:document/`, for example `urn:simone:document/fde6f638:activity:dataset-generation`. Ids that already use `http`, `https`, `urn`, `doi`, or a similar global scheme are kept. The JSON and YAML files keep the original ids.
-- Objects without an `id` get a stable IRI derived from their position in the document, for example `urn:simone:document/genid/fde6f638/was_generated_by/0/realized_plan` (`genid/document` for a root without `id`). Repeated exports of the same document therefore produce identical files. The IRIs also avoid blank nodes, which rdflib's JSON-LD serializer drops when several terms map onto the same property.
+- KGLit4Cat ids such as `<package_id>:activity:<slug>` are not global IRIs. In RDF they are rebased onto `urn:kglit4cat:document/`, for example `urn:kglit4cat:document/fde6f638:activity:dataset-generation`. Ids that already use `http`, `https`, `urn`, `doi`, or a similar global scheme are kept. The JSON and YAML files keep the original ids.
+- Objects without an `id` get a stable IRI derived from their position in the document, for example `urn:kglit4cat:document/genid/fde6f638/was_generated_by/0/realized_plan` (`genid/document` for a root without `id`). Repeated exports of the same document therefore produce identical files. The IRIs also avoid blank nodes, which rdflib's JSON-LD serializer drops when several terms map onto the same property.
 
 #### SHACL report
 
@@ -298,15 +320,15 @@ curl -OJ "http://127.0.0.1:8000/api/v1/extraction/results/<package_id>/document?
 
 The default chat model is an Ollama Cloud model (`gemma4:31b-cloud`). On a fresh machine or after resetting the Ollama data volume, `/api/v1/health` may report the chat check as `unauthorized (status code: 401)`.
 
-`simone up` checks health after the API is reachable and starts the Ollama sign-in flow when needed. You can also run it manually:
+`kglit4cat up` checks health after the API is reachable and starts the Ollama sign-in flow when needed. You can also run it manually:
 
 ```bash
-simone signin-ollama
+kglit4cat signin-ollama
 ```
 
 If Ollama prints a connect link, open it in your browser and complete the sign-in. The credential is stored in `data/docker/ollama/data`, so you normally only need this once per local data volume.
 
-If the health check reports `status code: 402` ("Add usage credits or subscribe"), the sign-in worked but the Ollama Cloud quota is exhausted. Add credits, or switch to a local chat model: pull it (for example `docker exec kglit4cat-dataset-ollama-1 ollama pull gemma4:26b`), then set `OLLAMA_CHAT_MODEL` in `.env` or use `simone models` → chat model → apply. Extraction stages check the chat model before they start and report these errors directly. If the local model produces repetitive or truncated structured output, set `OLLAMA_CHAT_THINK=off`.
+If the health check reports `status code: 402` ("Add usage credits or subscribe"), the sign-in worked but the Ollama Cloud quota is exhausted. Add credits, or switch to a local chat model: pull it (for example `docker compose exec ollama ollama pull gemma4:26b` from the repository root), then set `OLLAMA_CHAT_MODEL` in `.env` or use `kglit4cat models` → chat model → apply. Extraction stages check the chat model before they start and report these errors directly. If the local model produces repetitive or truncated structured output, set `OLLAMA_CHAT_THINK=off`.
 
 ### Neo4j Data Maintenance
 
@@ -315,18 +337,18 @@ Neo4j stores local data in `data/docker/neo4j/data`. The password is applied onl
 Create a backup:
 
 ```bash
-simone backup-neo4j
+kglit4cat backup-neo4j
 ```
 
 Reset local Neo4j data:
 
 ```bash
-simone reset-neo4j
+kglit4cat reset-neo4j
 ```
 
 
 Restore a backup:
 
 ```bash
-simone restore-neo4j .backups/neo4j/<backup-file>.cypher
+kglit4cat restore-neo4j .backups/neo4j/<backup-file>.cypher
 ```

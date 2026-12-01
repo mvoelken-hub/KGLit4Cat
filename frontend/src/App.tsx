@@ -77,8 +77,8 @@ type WorkflowBranchSnapshot = {
   tokenUsage: WorkflowTokenUsage;
   initialStatus: WorkflowTaskStatus;
 };
-const selectedPackageStorageKey = 'simone_selected_package_id';
-const chunkingStrategyCookieKey = 'simone_chunking_strategy';
+const selectedPackageStorageKey = 'kglit4cat_selected_package_id';
+const chunkingStrategyCookieKey = 'kglit4cat_chunking_strategy';
 
 function isChunkingStrategy(value: string): value is ChunkingStrategy {
   return value === 'semantic' || value === 'fixed_tokens';
@@ -939,7 +939,7 @@ export function App() {
     const packageId = selectedPackageId;
     setBusy('pause');
     try {
-      const { status, progress } = await pauseExtraction(packageId);
+      const { status, progress } = await pauseExtraction(packageId, chunkViewStrategy, workflowChatModel);
       if (selectedPackageIdRef.current !== packageId) return;
       setPatchStatus(status);
       setWorkflowProgress(progress ? { ...progress } : null);
@@ -1322,7 +1322,7 @@ export function App() {
     <main className="shell">
       <section className="hero">
         <div className="hero-main">
-          <p className="eyebrow">Semantic Inference Module for Ontology-driven Node Extraction (SIMONE)</p>
+          <p className="eyebrow">KGLit4Cat – Metadata Extraction Workflow</p>
           <h1><span>---&gt; Data archive in</span><span>FAIR data out ---&gt;</span></h1>
           <p className="intro">A restrained workflow for extracting dataset metadata, grounding it in a registered DCAT-AP profile, and preparing later vocabulary-backed enrichment.</p>
         </div>

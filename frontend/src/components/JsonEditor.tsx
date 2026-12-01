@@ -874,7 +874,7 @@ export function JsonEditor({
   const [showRaw, setShowRaw] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
-      const stored = localStorage.getItem('simone_json_editor_sidebar_width');
+      const stored = localStorage.getItem('kglit4cat_json_editor_sidebar_width');
       const parsed = stored ? Number(stored) : NaN;
       return Number.isFinite(parsed) ? Math.min(Math.max(parsed, 180), 640) : 260;
     } catch {
@@ -922,7 +922,7 @@ export function JsonEditor({
     const width = editorWidth > 0 ? clampSidebarWidth(nextWidth, editorWidth) : nextWidth;
     setSidebarWidth(width);
     try {
-      localStorage.setItem('simone_json_editor_sidebar_width', String(Math.round(width)));
+      localStorage.setItem('kglit4cat_json_editor_sidebar_width', String(Math.round(width)));
     } catch {
       // ignore storage errors
     }

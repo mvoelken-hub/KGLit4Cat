@@ -1,6 +1,6 @@
-# SIMONE Backend
+# KGLit4Cat Backend
 
-See the root [`README.md`](../README.md) for instructions on starting the full stack with the `simone` CLI.
+See the root [`README.md`](../README.md) for instructions on starting the full stack with the `kglit4cat` CLI.
 
 ## Testing
 

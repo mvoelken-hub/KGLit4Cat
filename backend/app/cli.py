@@ -18,7 +18,7 @@ from typing import Optional
 import typer
 
 app = typer.Typer(
-    help="Semantic Inference Module for Ontology-driven Node Extraction (SIMONE) CLI - Manage the SIMONE application stack",
+    help="KGLit4Cat CLI - Manage the KGLit4Cat application stack",
     invoke_without_command=True,
     add_completion=False,
 )
@@ -39,6 +39,7 @@ HEALTH_URL = f"{API_BASE}/health"
 NEO4J_BROWSER_URL = "http://127.0.0.1:7474/browser/"
 NEO4J_DATA_DIR = REPO_ROOT / "data" / "docker" / "neo4j" / "data"
 DATASETS_DIR = REPO_ROOT / "data" / "datasets"
+DEFAULT_PROFILE_IDENTIFIER = "dcat-ap-plus"
 NEO4J_BACKUP_DIR = REPO_ROOT / ".backups" / "neo4j"
 BOOTSTRAP_VOCABS_LOG = REPO_ROOT / ".runtime" / "bootstrap-vocabs.log"
 BOOTSTRAP_VOCABS_PID = REPO_ROOT / ".runtime" / "bootstrap-vocabs.pid"
@@ -402,10 +403,10 @@ def _check_dev_neo4j_auth(compose_files: list[Path]) -> bool:
         typer.echo("", err=True)
         typer.echo("Neo4j keeps the password from the first time the data directory was initialized.", err=True)
         typer.echo("Changing NEO4J_PASSWORD later does not update the persisted database password.", err=True)
-        typer.echo("Update .env to the existing Neo4j password, or run 'simone reset-neo4j'.", err=True)
+        typer.echo("Update .env to the existing Neo4j password, or run 'kglit4cat reset-neo4j'.", err=True)
     else:
         typer.echo("Neo4j did not become reachable within 60 seconds, so the local API was not started.", err=True)
-        typer.echo("Run 'simone status' or check the Neo4j container logs if startup continues to fail.", err=True)
+        typer.echo("Run 'kglit4cat status' or check the Neo4j container logs if startup continues to fail.", err=True)
     return False
 
 
@@ -505,7 +506,7 @@ def _post_json_url(url: str, data: dict[str, object] | None = None, method: str 
 
 
 def _api_is_reachable() -> bool:
-    """Check if the SIMONE API is reachable."""
+    """Check if the KGLit4Cat API is reachable."""
     try:
         req = urllib.request.Request(API_URL, headers={"Accept": "text/html"})
         with urllib.request.urlopen(req, timeout=10):
@@ -551,7 +552,7 @@ def _build_multipart_file_body(
     field_name: str,
     file_path: Path,
     *,
-    boundary: str = "----SIMONEBoundary",
+    boundary: str = "----KGLit4CatBoundary",
 ) -> tuple[bytes, str]:
     body = bytearray()
     filename = file_path.name
@@ -576,7 +577,7 @@ def _post_multipart_file_url(
     timeout: int = 300,
 ) -> tuple[int | None, dict[str, object] | None, str | None]:
     try:
-        boundary = f"----SIMONEBoundary{int(time.time() * 1000)}"
+        boundary = f"----KGLit4CatBoundary{int(time.time() * 1000)}"
         body, content_type = _build_multipart_file_body(field_name, file_path, boundary=boundary)
         req = urllib.request.Request(
             url,
@@ -616,7 +617,8 @@ def _resolve_workflow_datasets(dataset_args: list[str], all_datasets: bool = Fal
     missing: list[str] = []
 
     if all_datasets:
-        candidates.extend(sorted(DATASETS_DIR.glob("*.zip")))
+        # Datasets usually sit in their own subfolder (data/datasets/<technique>/<name>.zip).
+        candidates.extend(sorted(DATASETS_DIR.rglob("*.zip")))
     else:
         for raw_arg in dataset_args:
             arg = raw_arg.strip()
@@ -657,6 +659,32 @@ def _resolve_workflow_datasets(dataset_args: list[str], all_datasets: bool = Fal
     if not resolved:
         raise typer.BadParameter("No ZIP datasets found.")
     return resolved
+
+
+def _registered_profile_identifiers() -> list[str]:
+    status, payload, error = _get_json_url(f"{API_BASE}/profiles", timeout=30)
+    if error or not status or status < 200 or status >= 300:
+        raise RuntimeError(f"Listing registered profiles failed: {error or f'HTTP {status}'}")
+    entries: object = payload
+    if not isinstance(entries, list):
+        raise RuntimeError("Listing registered profiles failed: unexpected response.")
+    return [str(entry["identifier"]) for entry in entries if isinstance(entry, dict) and entry.get("identifier")]
+
+
+def _resolve_workflow_profile(requested: str | None, registered: list[str]) -> str:
+    """Pick the extraction profile: the requested one, else the default, else the only registered one."""
+    available = ", ".join(registered) or "none"
+    if requested:
+        if requested in registered:
+            return requested
+        raise typer.BadParameter(f"Profile '{requested}' is not registered. Registered profiles: {available}.")
+    if DEFAULT_PROFILE_IDENTIFIER in registered:
+        return DEFAULT_PROFILE_IDENTIFIER
+    if len(registered) == 1:
+        return registered[0]
+    if not registered:
+        raise typer.BadParameter("No extraction profile is registered. Register one via POST /api/v1/profiles.")
+    raise typer.BadParameter(f"Several profiles are registered; choose one with --profile: {available}.")
 
 
 def _require_success(
@@ -861,7 +889,15 @@ def _run_workflow_dataset(
         progress_query,
         timeout=120,
     )
-    result = _require_success("grounding", status, result_payload, error)
+    _require_success("grounding", status, result_payload, error)
+    # The run endpoint only starts a background task; the result exists once progress reports completion.
+    _poll_status(
+        f"{API_BASE}/extraction/stages/grounding/{data_package_id}/progress",
+        label="grounding",
+        poll_interval=poll_interval,
+        timeout=timeout,
+        query_params=progress_query,
+    )
     typer.echo("  grounding: completed")
 
     result_url = _url_with_query(f"{API_BASE}/extraction/results/{data_package_id}", progress_query)
@@ -936,13 +972,13 @@ def _ensure_ollama_signin(env_file: Path, compose_files: list[Path], local_ollam
         typer.echo("Ollama Cloud sign-in status could not be checked yet.")
         typer.echo(f"Health check detail: {error}")
         typer.echo("The stack is running; Ollama may still be pulling, loading, or warming up models.")
-        typer.echo("Run 'simone status' in a moment to see whether sign-in is required.")
+        typer.echo("Run 'kglit4cat status' in a moment to see whether sign-in is required.")
         return
     if not _is_ollama_chat_unauthorized(payload):
         return
     if not local_ollama:
         typer.echo("Ollama Cloud sign-in is required, but Ollama is configured as an external service.")
-        typer.echo("Run 'ollama signin' on the machine that hosts Ollama, then run 'simone status' again.")
+        typer.echo("Run 'ollama signin' on the machine that hosts Ollama, then run 'kglit4cat status' again.")
         return
 
     typer.echo("")
@@ -959,7 +995,7 @@ def _ensure_ollama_signin(env_file: Path, compose_files: list[Path], local_ollam
     if error:
         typer.echo(f"Ollama sign-in command finished, but health could not be rechecked: {error}", err=True)
     elif _is_ollama_chat_unauthorized(payload):
-        typer.echo("Ollama chat is still unauthorized. Complete the browser sign-in, then run 'simone status' again.", err=True)
+        typer.echo("Ollama chat is still unauthorized. Complete the browser sign-in, then run 'kglit4cat status' again.", err=True)
     else:
         typer.echo("Ollama Cloud sign-in looks OK.")
 
@@ -1009,7 +1045,7 @@ def _print_api_health() -> None:
     typer.echo(_format_health_check("Ollama embeddings", checks.get("ollama_embedding")))
     typer.echo(_format_health_check("Ollama chat", checks.get("ollama_chat")))
     if _is_ollama_chat_unauthorized(payload):
-        typer.echo("  Ollama sign-in: required. Run 'simone up' or 'simone signin-ollama' and open the connect link.")
+        typer.echo("  Ollama sign-in: required. Run 'kglit4cat up' or 'kglit4cat signin-ollama' and open the connect link.")
 
 
 def _print_new_log_lines(current_logs: str, previous_logs: str) -> bool:
@@ -1089,7 +1125,7 @@ def _print_links() -> None:
     frontend_url = _frontend_url()
     neo4j_browser_url = _neo4j_browser_url()
     typer.echo("")
-    typer.echo("SIMONE is starting up. You can access the services at:")
+    typer.echo("KGLit4Cat is starting up. You can access the services at:")
     typer.echo(f"  Frontend:    {frontend_url}")
     typer.echo(f"  API Docs:    {API_URL}")
     typer.echo(f"  Neo4j:       {neo4j_browser_url}")
@@ -1270,7 +1306,7 @@ def _kill_windows_by_title(title: str) -> None:
 
 @app.callback()
 def main(ctx: typer.Context) -> None:
-    """Manage the SIMONE application stack."""
+    """Manage the KGLit4Cat application stack."""
     if ctx.invoked_subcommand is None:
         typer.echo(ctx.get_help())
         raise typer.Exit(0)
@@ -1279,8 +1315,12 @@ def main(ctx: typer.Context) -> None:
 @app.command("workflow")
 def workflow(
     datasets: list[str] = typer.Argument(None, help="Dataset ZIP names, paths, or glob patterns under data/datasets"),
-    all_datasets: bool = typer.Option(False, "--all", help="Run every ZIP dataset in data/datasets"),
-    profile: str = typer.Option("dcat-ap-plus", "--profile", help="Registered extraction profile identifier"),
+    all_datasets: bool = typer.Option(False, "--all", help="Run every ZIP dataset below data/datasets, subfolders included"),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help=f"Registered extraction profile identifier (default: {DEFAULT_PROFILE_IDENTIFIER}, or the only registered profile)",
+    ),
     chunking_strategy: str = typer.Option("fixed_tokens", "--chunking-strategy", help="Chunking strategy: fixed_tokens or semantic"),
     fixed_tokens_per_chunk: int = typer.Option(1024, "--fixed-tokens-per-chunk", min=1, help="Target tokens per fixed-token chunk"),
     min_tokens_per_chunk: int = typer.Option(128, "--min-tokens-per-chunk", min=1, help="Minimum chunk size after post-processing"),
@@ -1295,7 +1335,7 @@ def workflow(
     qualitative_vocab: list[str] | None = typer.Option(None, "--qualitative-vocab", help="Vocabulary identifier for qualitative normalization; repeatable"),
     fail_fast: bool = typer.Option(False, "--fail-fast", help="Stop the batch after the first failed dataset"),
 ) -> None:
-    """Run dataset ZIPs through SIMONE stage endpoints."""
+    """Run dataset ZIPs through KGLit4Cat stage endpoints."""
     if min_tokens_per_chunk > max_tokens_per_chunk:
         typer.echo("Error: min_tokens_per_chunk must be less than or equal to max_tokens_per_chunk.", err=True)
         raise typer.Exit(1)
@@ -1303,17 +1343,18 @@ def workflow(
         typer.echo("Error: chunking_strategy must be 'fixed_tokens' or 'semantic'.", err=True)
         raise typer.Exit(1)
     if not _api_is_reachable():
-        typer.echo(f"Error: SIMONE API is not reachable at {HEALTH_URL}. Start it with 'simone dev' or 'simone up'.", err=True)
+        typer.echo(f"Error: KGLit4Cat API is not reachable at {HEALTH_URL}. Start it with 'kglit4cat dev' or 'kglit4cat up'.", err=True)
         raise typer.Exit(1)
 
     try:
         dataset_paths = _resolve_workflow_datasets(datasets or [], all_datasets=all_datasets)
-    except typer.BadParameter as exc:
+        profile_identifier = _resolve_workflow_profile(profile, _registered_profile_identifiers())
+    except (typer.BadParameter, RuntimeError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
 
     typer.echo(f"Running workflow for {len(dataset_paths)} dataset(s).")
-    typer.echo(f"  profile: {profile}")
+    typer.echo(f"  profile: {profile_identifier}")
     typer.echo(f"  chunking: {chunking_strategy}")
     if chat_model:
         typer.echo(f"  chat model: {chat_model}")
@@ -1325,7 +1366,7 @@ def workflow(
         try:
             record = _run_workflow_dataset(
                 dataset_path,
-                profile=profile,
+                profile=profile_identifier,
                 qualitative_vocab=qualitative_vocab,
                 chunking_strategy=chunking_strategy,
                 buffer_window_size=buffer_window_size,
@@ -1374,7 +1415,7 @@ def up(
     verbose: bool = typer.Option(True, "--verbose/--quiet", help="Show startup progress, container status, and API logs while waiting"),
     no_gpu: bool = typer.Option(False, "--no-gpu", help="Disable NVIDIA GPU reservations for Ollama (CPU-only mode)"),
 ) -> None:
-    """Start SIMONE in production mode (API/frontend in Docker)."""
+    """Start KGLit4Cat in production mode (API/frontend in Docker)."""
     if not _docker_available():
         typer.echo("Error: Docker is not running. Please start Docker Desktop.", err=True)
         raise typer.Exit(1)
@@ -1417,7 +1458,7 @@ def dev(
     ),
     no_gpu: bool = typer.Option(False, "--no-gpu", help="Disable NVIDIA GPU reservations for Ollama (CPU-only mode)"),
 ) -> None:
-    """Start SIMONE in development mode (API locally; local services as needed)."""
+    """Start KGLit4Cat in development mode (API locally; local services as needed)."""
     os.environ["APP_ENV"] = "development"
     _ensure_env_file(ENV_FILE, ENV_EXAMPLE)
     env_values = _read_env_file(ENV_FILE)
@@ -1438,7 +1479,7 @@ def dev(
             typer.echo("")
             typer.echo("npm is not installed or not on PATH.")
             typer.echo("Install Node.js from https://nodejs.org/ if you want to work on the frontend locally.")
-            typer.echo("Falling back to Docker frontend mode, same as 'simone dev --no-npm'.")
+            typer.echo("Falling back to Docker frontend mode, same as 'kglit4cat dev --no-npm'.")
             use_docker_frontend = True
         elif not _frontend_dependencies_installed():
             typer.echo("Running npm install in frontend/ ...")
@@ -1476,8 +1517,8 @@ def dev(
         raise typer.Exit(1)
 
     typer.echo("")
-    existing_api = _find_api_pids() or _find_pids_by_window_title("SIMONE API")
-    existing_frontend = _find_frontend_pids() or _find_pids_by_window_title("SIMONE Frontend")
+    existing_api = _find_api_pids() or _find_pids_by_window_title("KGLit4Cat API")
+    existing_frontend = _find_frontend_pids() or _find_pids_by_window_title("KGLit4Cat Frontend")
 
     if fg:
         # Start the frontend in its own window/container, then run the API in this terminal.
@@ -1489,7 +1530,7 @@ def dev(
                 typer.echo("Starting local frontend dev server in a separate window ...")
                 if sys.platform == "win32":
                     subprocess.Popen(
-                        ["cmd", "/c", "start", "SIMONE Frontend", "powershell", "-ExecutionPolicy", "Bypass", "-Command", frontend_cmd],
+                        ["cmd", "/c", "start", "KGLit4Cat Frontend", "powershell", "-ExecutionPolicy", "Bypass", "-Command", frontend_cmd],
                         cwd=str(FRONTEND_DIR),
                         creationflags=subprocess.CREATE_NEW_CONSOLE,
                     )
@@ -1554,7 +1595,7 @@ def dev(
             typer.echo("Starting local frontend dev server ...")
             if sys.platform == "win32":
                 subprocess.Popen(
-                    ["cmd", "/c", "start", "SIMONE Frontend", "powershell", "-ExecutionPolicy", "Bypass", "-Command", frontend_cmd],
+                    ["cmd", "/c", "start", "KGLit4Cat Frontend", "powershell", "-ExecutionPolicy", "Bypass", "-Command", frontend_cmd],
                     cwd=str(FRONTEND_DIR),
                     creationflags=subprocess.CREATE_NEW_CONSOLE,
                 )
@@ -1578,7 +1619,7 @@ def dev(
         typer.echo("Starting local API with hot reload ...")
         if sys.platform == "win32":
             subprocess.Popen(
-                ["cmd", "/c", "start", "SIMONE API", "powershell", "-ExecutionPolicy", "Bypass", "-Command", api_cmd],
+                ["cmd", "/c", "start", "KGLit4Cat API", "powershell", "-ExecutionPolicy", "Bypass", "-Command", api_cmd],
                 cwd=str(BACKEND_DIR),
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
@@ -1612,7 +1653,7 @@ def host(
     verbose: bool = typer.Option(True, "--verbose/--quiet", help="Show startup progress and container status"),
     no_gpu: bool = typer.Option(False, "--no-gpu", help="Disable NVIDIA GPU reservations for Ollama (CPU-only mode)"),
 ) -> None:
-    """Start only infrastructure services (Neo4j and/or Ollama) for remote access by other SIMONE instances."""
+    """Start only infrastructure services (Neo4j and/or Ollama) for remote access by other KGLit4Cat instances."""
     if not _docker_available():
         typer.echo("Error: Docker is not running. Please start Docker Desktop.", err=True)
         raise typer.Exit(1)
@@ -1763,9 +1804,9 @@ def models(
 
     typer.echo("Ollama model management is intended to run on the machine that hosts Ollama.")
     if local_ollama:
-        typer.echo("This SIMONE environment points to local/Docker Ollama, so model operations are enabled.")
+        typer.echo("This KGLit4Cat environment points to local/Docker Ollama, so model operations are enabled.")
     else:
-        typer.echo("This SIMONE environment points to a remote Ollama host.")
+        typer.echo("This KGLit4Cat environment points to a remote Ollama host.")
         typer.echo("Inspection is available here; run this command on the Ollama host for pull/remove/set/fit operations.")
     typer.echo(f"  Embedding model: {model_settings.ollama_embed_model}")
     typer.echo(f"  Chat model:       {model_settings.ollama_chat_model}")
@@ -2697,7 +2738,7 @@ def _models_action_server(env_values: dict[str, str]) -> None:
         env_values["OLLAMA_FLASH_ATTENTION"] = new_val
         os.environ["OLLAMA_FLASH_ATTENTION"] = new_val
         typer.echo(f"  Set OLLAMA_FLASH_ATTENTION={new_val} in .env")
-        typer.echo("  Restart the Ollama container to apply: use [r] here or 'simone host --ollama'")
+        typer.echo("  Restart the Ollama container to apply: use [r] here or 'kglit4cat host --ollama'")
 
     elif choice == "2":
         typer.echo("  Options: f16 (default, highest quality), q8_0 (half memory), q4_0 (quarter memory, lowest quality)")
@@ -2708,7 +2749,7 @@ def _models_action_server(env_values: dict[str, str]) -> None:
         env_values["OLLAMA_KV_CACHE_TYPE"] = new_val
         os.environ["OLLAMA_KV_CACHE_TYPE"] = new_val
         typer.echo(f"  Set OLLAMA_KV_CACHE_TYPE={new_val} in .env")
-        typer.echo("  Restart the Ollama container to apply: use [r] here or 'simone host --ollama'")
+        typer.echo("  Restart the Ollama container to apply: use [r] here or 'kglit4cat host --ollama'")
 
     elif choice == "r":
         if not _docker_available():
@@ -2792,7 +2833,7 @@ def _bootstrap_vocabs(foreground: bool, start_services: bool, gpu: bool) -> None
 
 @app.command()
 def down() -> None:
-    """Stop all SIMONE services (containers and local processes)."""
+    """Stop all KGLit4Cat services (containers and local processes)."""
     os.environ.setdefault("APP_ENV", "production")
 
     typer.echo("Stopping vocabulary bootstrap process ...")
@@ -2806,7 +2847,7 @@ def down() -> None:
         typer.echo("Warning: Docker not available. Skipping container shutdown.", err=True)
     else:
         stacks = [
-            ("SIMONE", ENV_FILE, [COMPOSE_PROD]),
+            ("KGLit4Cat", ENV_FILE, [COMPOSE_PROD]),
         ]
 
         stopped_any_stack = False
@@ -2823,29 +2864,29 @@ def down() -> None:
             except Exception:
                 pass
         if not stopped_any_stack:
-            typer.echo("No SIMONE Docker containers found.")
+            typer.echo("No KGLit4Cat Docker containers found.")
 
     # Kill local dev processes
     typer.echo("Stopping local API process ...")
-    api_pids = sorted(set(_find_api_pids() + _find_pids_by_window_title("SIMONE API")))
+    api_pids = sorted(set(_find_api_pids() + _find_pids_by_window_title("KGLit4Cat API")))
     if api_pids:
         _kill_pids(api_pids)
         typer.echo(f"Stopped API processes: {api_pids}")
     else:
-        _kill_windows_by_title("SIMONE API")
+        _kill_windows_by_title("KGLit4Cat API")
         typer.echo("No local API process found.")
 
     typer.echo("Stopping local frontend process ...")
     frontend_pids = _find_frontend_pids()
-    frontend_pids = sorted(set(frontend_pids + _find_pids_by_window_title("SIMONE Frontend")))
+    frontend_pids = sorted(set(frontend_pids + _find_pids_by_window_title("KGLit4Cat Frontend")))
     if frontend_pids:
         _kill_pids(frontend_pids)
         typer.echo(f"Stopped frontend processes: {frontend_pids}")
     else:
-        _kill_windows_by_title("SIMONE Frontend")
+        _kill_windows_by_title("KGLit4Cat Frontend")
         typer.echo("No local frontend process found.")
 
-    typer.echo("SIMONE is down.")
+    typer.echo("KGLit4Cat is down.")
 
 
 @app.command("signin-ollama")
@@ -2960,7 +3001,7 @@ def restore_neo4j(
 
 @app.command()
 def status() -> None:
-    """Show the current status of SIMONE services."""
+    """Show the current status of KGLit4Cat services."""
     os.environ.setdefault("APP_ENV", "production")
     _ensure_env_file(ENV_FILE, ENV_EXAMPLE)
     if not _docker_available():
@@ -2978,7 +3019,7 @@ def status() -> None:
             typer.echo("  (no containers running)")
 
     typer.echo("")
-    typer.echo("Local dev processes (used by 'simone dev', not by production 'simone up'):")
+    typer.echo("Local dev processes (used by 'kglit4cat dev', not by production 'kglit4cat up'):")
     api_pids = _find_api_pids()
     frontend_pids = _find_frontend_pids()
 

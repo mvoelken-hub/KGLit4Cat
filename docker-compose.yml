@@ -35,7 +35,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     env_file:
-      - ${SIMONE_ENV_FILE:-.env}
+      - ${KGLIT4CAT_ENV_FILE:-.env}
     environment:
       APP_ENV: ${APP_ENV:-production}
     ports:

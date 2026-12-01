@@ -1,7 +1,9 @@
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.core.task_registry import TaskInfo, TaskRegistry, TaskStatus, TaskType
 from app.domain.datasources import ContentChunk, DataPackage, FileEntry
@@ -72,6 +74,7 @@ from app.services.workflow_service import (
     _ObjectGroundingCandidateDiscovery,
     _QualitativeCandidateDiscovery,
 )
+from infra.filesystem_extraction_output_repository import FileSystemExtractionOutputRepository
 
 
 class FakeLogger:
@@ -199,6 +202,7 @@ class FakeOutputRepository:
         self.token_usage: dict[str, dict[str, int]] = {}
         self.last_token_usage_kwargs: dict = {}
         self.prompt_diagnostics: list[dict] = []
+        self.clear_extraction_downstream_calls: list[dict] = []
 
     def save_evidence_context(self, *, workflow_id: str, evidence_context: EvidenceContext, **_kwargs):
         self.evidence_context_by_strategy[_kwargs.get("chunking_strategy", "semantic")] = evidence_context
@@ -465,7 +469,8 @@ class FakeOutputRepository:
         self.token_usage = {}
         self.prompt_diagnostics = []
 
-    def clear_extraction_downstream(self, workflow_id: str):
+    def clear_extraction_downstream(self, workflow_id: str, **kwargs):
+        self.clear_extraction_downstream_calls.append(kwargs)
         self.evidence_context = None
         self.evidence_contexts = []
         self.filtered_evidence_notes = FilteredEvidenceLedger()
@@ -1411,6 +1416,85 @@ class WorkflowServiceWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after.initial_file_summary_status, "completed")
         self.assertEqual(after.initial_extraction_overview, before.initial_extraction_overview)
         self.assertEqual(after.initial_extraction_overview_status, "structured")
+
+    async def test_fresh_evidence_run_clears_only_its_own_branch(self):
+        service, task_registry, fake_repository = make_service([[make_chunk()]])
+        orientation = fake_repository.run_state
+        assert orientation is not None
+        with tempfile.TemporaryDirectory() as directory:
+            repo = FileSystemExtractionOutputRepository(Path(directory))
+            service.output_repository = repo
+            for strategy in ("semantic", "fixed_tokens"):
+                repo.save_extraction_run_state(
+                    workflow_id="package-id",
+                    state=orientation.model_copy(
+                        update={"chunking_strategy": strategy, "generated_final_draft": {"id": strategy}}
+                    ),
+                    chunking_strategy=strategy,
+                    chat_model="chat",
+                )
+                repo.save_generated_final_draft(
+                    workflow_id="package-id",
+                    document={"id": strategy},
+                    chat_model="chat",
+                    chunking_strategy=strategy,
+                )
+                repo.save_evidence_context(
+                    workflow_id="package-id",
+                    evidence_context=RoutedEvidenceContext(),
+                    chunking_strategy=strategy,
+                    chat_model="chat",
+                )
+
+            with patch.object(service, "_run_extraction_task", new=AsyncMock(return_value=None)):
+                _, status = await service.run_extraction(
+                    data_package_id="package-id",
+                    profile_identifier="profile",
+                    chunking_strategy="fixed_tokens",
+                    chat_model="chat",
+                )
+                await task_registry.wait_for_task(
+                    "extraction:evidence:package-id:fixed_tokens:chat", timeout=2
+                )
+
+            self.assertEqual(status, TaskStatus.RUNNING)
+            semantic_state = repo.load_extraction_run_state(
+                "package-id", chat_model="chat", chunking_strategy="semantic"
+            )
+            self.assertEqual(semantic_state.generated_final_draft, {"id": "semantic"})
+            self.assertEqual(
+                repo.load_generated_final_draft("package-id", "chat", chunking_strategy="semantic"),
+                {"id": "semantic"},
+            )
+            repo.load_evidence_context("package-id", chunking_strategy="semantic", chat_model="chat")
+
+            fixed_state = repo.load_extraction_run_state(
+                "package-id", chat_model="chat", chunking_strategy="fixed_tokens"
+            )
+            self.assertIsNone(fixed_state.generated_final_draft)
+            self.assertEqual(fixed_state.initial_file_summary_status, "completed")
+            with self.assertRaises(FileNotFoundError):
+                repo.load_generated_final_draft("package-id", "chat", chunking_strategy="fixed_tokens")
+            with self.assertRaises(FileNotFoundError):
+                repo.load_evidence_context("package-id", chunking_strategy="fixed_tokens", chat_model="chat")
+
+    async def test_fresh_evidence_run_scopes_downstream_clear_to_branch(self):
+        service, task_registry, output_repository = make_service([[make_chunk()]])
+
+        with patch.object(service, "_run_extraction_task", new=AsyncMock(return_value=None)):
+            await service.run_extraction(
+                data_package_id="package-id",
+                profile_identifier="profile",
+                chunking_strategy="fixed_tokens",
+            )
+            await task_registry.wait_for_task(
+                "extraction:evidence:package-id:fixed_tokens:chat", timeout=2
+            )
+
+        self.assertEqual(
+            output_repository.clear_extraction_downstream_calls,
+            [{"chunking_strategy": "fixed_tokens", "chat_model": "chat"}],
+        )
 
     async def test_orientation_without_file_summaries_ranks_like_evidence_start(self):
         service, _, _ = make_service([[make_chunk()]], with_initial_context=False)
@@ -5351,6 +5435,105 @@ class WorkflowServiceWorkflowTests(unittest.IsolatedAsyncioTestCase):
             TaskStatus.CANCELLED,
         )
 
+    async def _start_blocking_evidence_task(self, task_registry: TaskRegistry, strategy: str) -> str:
+        name = f"extraction:evidence:package-id:{strategy}:chat"
+        await task_registry.create_task(asyncio.Event().wait(), TaskType.WORKFLOW, name)
+        return name
+
+    async def test_pause_without_branch_reaches_running_fixed_tokens_run(self):
+        service, task_registry, fake_repository = make_service([[make_chunk()]])
+        orientation = fake_repository.run_state
+        assert orientation is not None
+        running_chunk = ExtractionChunkResult(
+            chunk_index=0, file_path="README.md", start_idx=0, end_idx=1, status="running"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            repo = FileSystemExtractionOutputRepository(Path(directory))
+            service.output_repository = repo
+            repo.save_extraction_run_state(
+                workflow_id="package-id",
+                state=orientation.model_copy(
+                    update={"chunking_strategy": "semantic", "generated_final_draft": {"id": "semantic"}}
+                ),
+                chunking_strategy="semantic",
+                chat_model="chat",
+            )
+            repo.save_extraction_run_state(
+                workflow_id="package-id",
+                state=orientation.model_copy(
+                    update={"chunking_strategy": "fixed_tokens", "chunk_results": [running_chunk]}
+                ),
+                chunking_strategy="fixed_tokens",
+                chat_model="chat",
+            )
+            task_name = await self._start_blocking_evidence_task(task_registry, "fixed_tokens")
+
+            status, progress = await service.pause_extraction(data_package_id="package-id")
+
+            self.assertEqual(status, TaskStatus.CANCELLED)
+            assert progress is not None
+            self.assertEqual(progress.stage, "paused")
+            self.assertEqual(task_registry.get_task_info(task_name).status, TaskStatus.CANCELLED)
+            self.assertEqual(task_registry.get_task_info(task_name).progress["stage"], "paused")
+            fixed_state = repo.load_extraction_run_state(
+                "package-id", chat_model="chat", chunking_strategy="fixed_tokens"
+            )
+            self.assertEqual([chunk.status for chunk in fixed_state.chunk_results], ["pending"])
+            semantic_state = repo.load_extraction_run_state(
+                "package-id", chat_model="chat", chunking_strategy="semantic"
+            )
+            self.assertEqual(semantic_state.generated_final_draft, {"id": "semantic"})
+            self.assertEqual(semantic_state.chunk_results, [])
+
+    async def test_pause_with_branch_only_cancels_that_branch(self):
+        service, task_registry, output_repository = make_service([[make_chunk()]])
+        assert output_repository.run_state is not None
+        output_repository.run_state = output_repository.run_state.model_copy(
+            update={"chunking_strategy": "fixed_tokens"}
+        )
+        semantic_task = await self._start_blocking_evidence_task(task_registry, "semantic")
+        fixed_task = await self._start_blocking_evidence_task(task_registry, "fixed_tokens")
+
+        status, _ = await service.pause_extraction(
+            data_package_id="package-id",
+            chunking_strategy="fixed_tokens",
+            chat_model="chat",
+        )
+
+        self.assertEqual(status, TaskStatus.CANCELLED)
+        self.assertEqual(task_registry.get_task_info(fixed_task).status, TaskStatus.CANCELLED)
+        self.assertEqual(task_registry.get_task_info(semantic_task).status, TaskStatus.RUNNING)
+        await task_registry.cancel_task(semantic_task)
+
+    async def test_pause_without_branch_rejects_ambiguous_runs(self):
+        service, task_registry, _ = make_service([[make_chunk()]])
+        semantic_task = await self._start_blocking_evidence_task(task_registry, "semantic")
+        fixed_task = await self._start_blocking_evidence_task(task_registry, "fixed_tokens")
+
+        with self.assertRaisesRegex(ValueError, "Several extraction runs"):
+            await service.pause_extraction(data_package_id="package-id")
+
+        self.assertEqual(task_registry.get_task_info(semantic_task).status, TaskStatus.RUNNING)
+        self.assertEqual(task_registry.get_task_info(fixed_task).status, TaskStatus.RUNNING)
+        await task_registry.cancel_task(semantic_task)
+        await task_registry.cancel_task(fixed_task)
+
+    async def test_progress_update_inside_task_targets_that_task(self):
+        service, task_registry, output_repository = make_service([[make_chunk()]])
+        assert output_repository.run_state is not None
+        output_repository.run_state = output_repository.run_state.model_copy(
+            update={"chunking_strategy": "semantic"}
+        )
+
+        async def report_progress() -> None:
+            service._update_progress("package-id", ExtractionRunProgress(stage="chunk_extraction"))
+
+        name = "extraction:evidence:package-id:fixed_tokens:chat"
+        await task_registry.create_task(report_progress(), TaskType.WORKFLOW, name)
+        await task_registry.wait_for_task(name, timeout=2)
+
+        self.assertEqual(task_registry.get_task_info(name).progress["stage"], "chunk_extraction")
+
 
     async def test_object_grounding_normalization_picks_defined_term_from_concept_candidates(self):
         service, _, _ = make_service([[make_chunk()]])
@@ -5862,7 +6045,7 @@ class ChatModelAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             FakeStatusError("unauthorized", 401),
         )
         self.assertIn("status code 401", unauthorized)
-        self.assertIn("simone signin-ollama", unauthorized)
+        self.assertIn("kglit4cat signin-ollama", unauthorized)
 
         quota = chat_model_unavailable_message(
             "gemma4:31b-cloud",
@@ -5873,7 +6056,7 @@ class ChatModelAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
         unreachable = chat_model_unavailable_message("chat", ConnectionError("refused"))
         self.assertIn("could not be reached", unreachable)
-        self.assertIn("simone status", unreachable)
+        self.assertIn("kglit4cat status", unreachable)
 
     async def test_initial_context_preflight_failure_raises_before_task_or_cleanup(self):
         service, task_registry, output_repository = make_service([], with_initial_context=False)

@@ -1,4 +1,4 @@
-# Docker Compose GPU override for SIMONE
+# Docker Compose GPU override for KGLit4Cat
 # Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d ollama
 # This adds NVIDIA GPU reservations to the ollama service.
 

@@ -7065,15 +7065,34 @@ class ProjectionService:
         ]
         return kept + [warning for warning in new if warning not in kept]
 
-    def _clear_downstream_extraction_outputs(self, data_package_id: str) -> None:
+    def _clear_downstream_extraction_outputs(
+        self,
+        data_package_id: str,
+        *,
+        chunking_strategy: str,
+        chat_model: str | None,
+    ) -> None:
+        """Reset one strategy/model branch before it is rerun; other branches stay intact."""
         if self.output_repository is None:
             return
-        state = self._load_run_state_or_none(data_package_id)
-        self.output_repository.clear_extraction_downstream(data_package_id)
+        state = self._load_run_state_or_none(
+            data_package_id,
+            chunking_strategy=chunking_strategy,
+            chat_model=chat_model,
+        )
+        self.output_repository.clear_extraction_downstream(
+            data_package_id,
+            chunking_strategy=chunking_strategy,
+            chat_model=chat_model,
+        )
         if state is None:
             return
         cleared = state.model_copy(
             update={
+                # Pin the branch: a state read through the legacy fallback must not
+                # be written back to another branch's run state.
+                "chunking_strategy": chunking_strategy,
+                "chat_model": chat_model or state.chat_model,
                 "chunk_results": [],
                 "vocab_queries": [],
                 "generated_final_draft": None,

@@ -899,6 +899,65 @@ wheels = [
 ]
 
 [[package]]
+name = "kglit4cat"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "charset-normalizer" },
+    { name = "fastapi", extra = ["standard"] },
+    { name = "huggingface-hub" },
+    { name = "jsonpatch" },
+    { name = "jsonschema" },
+    { name = "linkml" },
+    { name = "linkml-runtime" },
+    { name = "numpy" },
+    { name = "ollama" },
+    { name = "pandas", extra = ["excel"] },
+    { name = "pydantic" },
+    { name = "pymupdf" },
+    { name = "pyshacl" },
+    { name = "pyyaml" },
+    { name = "rdflib" },
+    { name = "rdflib-neo4j" },
+    { name = "tokenizers" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "charset-normalizer", specifier = ">=3.4.7" },
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.136.1" },
+    { name = "huggingface-hub", specifier = ">=1.19.0" },
+    { name = "jsonpatch", specifier = ">=1.33" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "linkml", specifier = ">=1.11.0" },
+    { name = "linkml-runtime", specifier = ">=1.11.0" },
+    { name = "numpy", specifier = ">=2.3.5" },
+    { name = "ollama", specifier = ">=0.6.2" },
+    { name = "pandas", extras = ["excel"], specifier = ">=3.0.3" },
+    { name = "pydantic", specifier = ">=2.13.4" },
+    { name = "pymupdf", specifier = ">=1.27.2.3" },
+    { name = "pyshacl", specifier = ">=0.30.0" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "rdflib", specifier = ">=7.6.0" },
+    { name = "rdflib-neo4j", specifier = ">=1.1" },
+    { name = "tokenizers", specifier = ">=0.23.1" },
+    { name = "typer", specifier = ">=0.15.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=9.0.3" },
+    { name = "pytest-cov", specifier = ">=7.1.0" },
+]
+
+[[package]]
 name = "linkml"
 version = "1.11.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2055,65 +2114,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d4/d6/6e948660a888a37a5100e7bf7109e89b249ed526df430b674da12950de17/shexjsg-0.9.0.tar.gz", hash = "sha256:750016fabdb5487b27e2e714145f3602cd3ac4eb0dd9b7d7751d0cde62c0d1d8", size = 65164, upload-time = "2026-05-04T13:34:38.537Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/86/72/b03ca1560615933f079ba7d291d3532ed95c2a3205911fe71d192654acaa/shexjsg-0.9.0-py3-none-any.whl", hash = "sha256:abf18db2d9895bc46740f68ae699b2ccfe08c783f6e0c038e6077293ad01c0a5", size = 15344, upload-time = "2026-05-04T13:34:36.955Z" },
-]
-
-[[package]]
-name = "simone"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "charset-normalizer" },
-    { name = "fastapi", extra = ["standard"] },
-    { name = "huggingface-hub" },
-    { name = "jsonpatch" },
-    { name = "jsonschema" },
-    { name = "linkml" },
-    { name = "linkml-runtime" },
-    { name = "numpy" },
-    { name = "ollama" },
-    { name = "pandas", extra = ["excel"] },
-    { name = "pydantic" },
-    { name = "pymupdf" },
-    { name = "pyshacl" },
-    { name = "pyyaml" },
-    { name = "rdflib" },
-    { name = "rdflib-neo4j" },
-    { name = "tokenizers" },
-    { name = "typer" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-cov" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "charset-normalizer", specifier = ">=3.4.7" },
-    { name = "fastapi", extras = ["standard"], specifier = ">=0.136.1" },
-    { name = "huggingface-hub", specifier = ">=1.19.0" },
-    { name = "jsonpatch", specifier = ">=1.33" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "linkml", specifier = ">=1.11.0" },
-    { name = "linkml-runtime", specifier = ">=1.11.0" },
-    { name = "numpy", specifier = ">=2.3.5" },
-    { name = "ollama", specifier = ">=0.6.2" },
-    { name = "pandas", extras = ["excel"], specifier = ">=3.0.3" },
-    { name = "pydantic", specifier = ">=2.13.4" },
-    { name = "pymupdf", specifier = ">=1.27.2.3" },
-    { name = "pyshacl", specifier = ">=0.30.0" },
-    { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "rdflib", specifier = ">=7.6.0" },
-    { name = "rdflib-neo4j", specifier = ">=1.1" },
-    { name = "tokenizers", specifier = ">=0.23.1" },
-    { name = "typer", specifier = ">=0.15.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=9.0.3" },
-    { name = "pytest-cov", specifier = ">=7.1.0" },
 ]
 
 [[package]]

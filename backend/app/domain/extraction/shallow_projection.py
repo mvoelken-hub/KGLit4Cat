@@ -21,7 +21,7 @@ Stay domain-agnostic: name generic roles/classes, keep concrete terms only as ev
 Cover exactly: dataset catalog basics, one data-generating activity, its directly evaluated
 entity/activity, inputs, outputs, instruments/software, method/plan, and compact characteristics.
 Do not create Dataset is_about_entity/is_about_activity claims. Omit unsupported facts.
-Treat SIMONE metadata extraction, profile projection, and this LLM workflow as out of scope:
+Treat KGLit4Cat metadata extraction, profile projection, and this LLM workflow as out of scope:
 they are not dataset-generating activities and must not appear in the summary.
 """
 
@@ -34,7 +34,7 @@ The backend uses the dataset summary as the Dataset description.
 Infer dataset title, keywords, and one type at most from the dataset summary and ranked file summaries.
 The title should name the dataset content or data product, not copy a single instrument/software sentence.
 Populate creators only when supported.
-Do not model SIMONE metadata extraction, profile projection, or this LLM workflow as a dataset
+Do not model KGLit4Cat metadata extraction, profile projection, or this LLM workflow as a dataset
 activity. was_generated_by is only for the scientific or data production activity that created
 the source dataset content.
 For this dataset-level projection, return was_generated_by as an empty list.
@@ -168,7 +168,7 @@ class ShallowDatasetProjection(BaseModel):
     title: list[str] = Field(default_factory=list, description="Concise dataset title inferred from description and summaries.")
     description: list[str] = Field(
         default_factory=list,
-        description="Meaningful 1-3 sentence dataset description. Never copy SIMONE scaffold placeholder text.",
+        description="Meaningful 1-3 sentence dataset description. Never copy KGLit4Cat scaffold placeholder text.",
     )
     identifier: list[str] = Field(default_factory=list, description="Dataset identifiers explicitly supported by package metadata.")
     keyword: list[str] = Field(default_factory=list, description="Broad search keywords: method, instrument, software, data type, domain.")
@@ -177,7 +177,7 @@ class ShallowDatasetProjection(BaseModel):
     modification_date: str | None = Field(default=None, description="Dataset-level modification date when explicitly supported.")
     was_generated_by: list[ShallowDataGeneratingActivityProjection] = Field(
         default_factory=list,
-        description="Scientific/data-production activities that generated the source dataset content. Do not use for SIMONE metadata extraction or profile projection.",
+        description="Scientific/data-production activities that generated the source dataset content. Do not use for KGLit4Cat metadata extraction or profile projection.",
     )
 
 
@@ -191,7 +191,7 @@ class ShallowDatasetLevelProjection(BaseModel):
     modification_date: str | None = Field(default=None, description="Dataset-level modification date when explicitly supported.")
     was_generated_by: list[ShallowDataGeneratingActivityProjection] = Field(
         default_factory=list,
-        description="Scientific/data-production activities that generated the source dataset content. Do not use for SIMONE metadata extraction or profile projection.",
+        description="Scientific/data-production activities that generated the source dataset content. Do not use for KGLit4Cat metadata extraction or profile projection.",
     )
 
 
@@ -237,7 +237,7 @@ def build_dataset_summary_prompt_components(
             "Use labeled fragments: dataset_subject, generated_by, activity_target, instruments, setting_plan, characteristics. "
             "Keep about 400 tokens or less. Domain-agnostic perspective; no exhaustive parameter dump. "
             "File summaries use one line per file: rank|path|fmt|pur|ev|meta|tool|num. "
-            "Ignore SIMONE extraction/projection as workflow metadata, not dataset content. "
+            "Ignore KGLit4Cat extraction/projection as workflow metadata, not dataset content. "
             "Keep descriptions concise.\n\n",
         ),
         ("dataset_summary_input_json", json.dumps(payload, ensure_ascii=False, separators=(",", ":"))),
@@ -265,7 +265,7 @@ def build_dataset_level_projection_prompt_components(
             "Do not return a description; the backend uses dataset_summary as the Dataset description. "
             "Infer title, keywords, and one dataset type from the combined context. "
             "Use required_skeleton only for mandatory shape; replace placeholder title. "
-            "Do not treat SIMONE extraction/projection as a dataset-generating activity. "
+            "Do not treat KGLit4Cat extraction/projection as a dataset-generating activity. "
             "Return was_generated_by as an empty list; provenance is filled by a later construction step. "
             "Do not create Dataset is_about_* relations. "
             "Nested resource/entity title and description are scalar strings. "
@@ -776,7 +776,7 @@ def _has_meaningful_value(value: Any) -> bool:
 
 
 def _is_scaffold_description(value: str) -> bool:
-    return value.strip().lower().startswith("simone metadata draft for ")
+    return value.strip().lower().startswith("kglit4cat metadata draft for ")
 
 
 def _slug(value: str) -> str:

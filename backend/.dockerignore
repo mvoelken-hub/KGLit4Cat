@@ -1,0 +1,24 @@
+# Build context of the API image (docker-compose.yml: context ./backend).
+
+# The image creates its own Linux .venv with `uv sync`; a host venv only bloats the COPY layer.
+.venv
+venv
+
+# Python, test and tool caches
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+.coverage.*
+htmlcov
+
+# Build artifacts (uv sync builds the package inside the image)
+*.egg-info
+build
+dist
+
+# Local secrets and settings must not be baked into the image
+.env
+.env.*

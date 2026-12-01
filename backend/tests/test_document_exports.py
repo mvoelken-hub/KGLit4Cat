@@ -165,7 +165,7 @@ class ExportProfileDocumentTests(unittest.TestCase):
         self.assertEqual(export.triple_count, 4)
         self.assertEqual(len(jsonld_graph), export.triple_count)
         self.assertTrue(turtle_graph.isomorphic(jsonld_graph))
-        self.assertIn("<urn:simone:document/dataset-1>", export.contents["ttl"])
+        self.assertIn("<urn:kglit4cat:document/dataset-1>", export.contents["ttl"])
         self.assertNotIn("file://", export.contents["ttl"])
 
     def test_jsonld_failure_keeps_json_and_yaml(self):
@@ -198,11 +198,11 @@ class SchemaAwareExportTests(unittest.TestCase):
         export = self._export(NESTED_DOCUMENT)
 
         graph = Graph().parse(data=export.contents["ttl"], format="turtle")
-        local_activity = URIRef("urn:simone:document/pkg:activity:dataset-generation")
+        local_activity = URIRef("urn:kglit4cat:document/pkg:activity:dataset-generation")
         self.assertIn((local_activity, RDF.type, PROV.Activity), graph)
         self.assertIn((URIRef("https://example.org/activity/2"), RDF.type, PROV.Activity), graph)
         self.assertIn(
-            (URIRef("urn:simone:document/pkg:dataset"), PROV.wasGeneratedBy, local_activity),
+            (URIRef("urn:kglit4cat:document/pkg:dataset"), PROV.wasGeneratedBy, local_activity),
             graph,
         )
         self.assertFalse(any(str(term).startswith("pkg:") for triple in graph for term in triple))
@@ -226,7 +226,7 @@ class SchemaAwareExportTests(unittest.TestCase):
         assert report is not None
         self.assertFalse(report.conforms)
         self.assertEqual(report.violation_count, 1)
-        self.assertEqual(report.results[0].focus_node, "urn:simone:document/pkg:activity:untitled")
+        self.assertEqual(report.results[0].focus_node, "urn:kglit4cat:document/pkg:activity:untitled")
         self.assertTrue((report.results[0].result_path or "").endswith("title"))
         self.assertEqual(report.results[0].severity, "Violation")
         self.assertTrue({"json", "yaml", "jsonld", "ttl", "shacl"} <= set(export.contents))
@@ -251,7 +251,7 @@ class SchemaAwareExportTests(unittest.TestCase):
         for export_format in ("jsonld", "ttl", "shacl"):
             self.assertEqual(first.contents[export_format], second.contents[export_format], export_format)
         graph = Graph().parse(data=first.contents["ttl"], format="turtle")
-        activity = URIRef("urn:simone:document/genid/pkg:dataset/was_generated_by/0")
+        activity = URIRef("urn:kglit4cat:document/genid/pkg:dataset/was_generated_by/0")
         self.assertIn((activity, RDF.type, PROV.Activity), graph)
         self.assertNotIn("well-known/genid", first.contents["ttl"])
 
@@ -299,7 +299,7 @@ class SchemaAwareExportTests(unittest.TestCase):
     def test_document_without_root_id_gets_stable_root_iri(self):
         export = self._export({"title": "Dataset"})
 
-        self.assertIn("<urn:simone:document/genid/document>", export.contents["ttl"])
+        self.assertIn("<urn:kglit4cat:document/genid/document>", export.contents["ttl"])
 
     def test_ids_with_whitespace_are_percent_encoded_instead_of_dropped(self):
         # rdflib drops a node whose id contains a space, and for the root node
@@ -313,9 +313,9 @@ class SchemaAwareExportTests(unittest.TestCase):
         export = self._export(document)
 
         graph = Graph().parse(data=export.contents["ttl"], format="turtle")
-        dataset = URIRef("urn:simone:document/pkg%20dataset")
-        activity = URIRef("urn:simone:document/pkg%20activity")
-        unnamed = URIRef("urn:simone:document/genid/pkg%20dataset/was_generated_by/1")
+        dataset = URIRef("urn:kglit4cat:document/pkg%20dataset")
+        activity = URIRef("urn:kglit4cat:document/pkg%20activity")
+        unnamed = URIRef("urn:kglit4cat:document/genid/pkg%20dataset/was_generated_by/1")
         self.assertIn((dataset, PROV.wasGeneratedBy, activity), graph)
         self.assertIn((activity, RDF.type, PROV.Activity), graph)
         self.assertIn((dataset, PROV.wasGeneratedBy, unnamed), graph)
@@ -477,7 +477,7 @@ class IriSlotExportTests(unittest.TestCase):
         term = URIRef("https://w3id.org/voc4cat/0000123")
         self.assertIn((term, SCHEMA.name, Literal("catalysis")), graph)
         self.assertIn((term, SCHEMA.inDefinedTermSet, URIRef("https://w3id.org/voc4cat/")), graph)
-        self.assertIn((URIRef("urn:simone:document/pkg:dataset"), DCTERMS.title, Literal("Dataset")), graph)
+        self.assertIn((URIRef("urn:kglit4cat:document/pkg:dataset"), DCTERMS.title, Literal("Dataset")), graph)
         self.assertNotIn((term, DCTERMS.title, Literal("catalysis")), graph)
         report = export.shacl_report
         assert report is not None
@@ -492,12 +492,12 @@ class IriSlotExportTests(unittest.TestCase):
 
         self.assertEqual(export.errors, {})
         graph = Graph().parse(data=export.contents["ttl"], format="turtle")
-        dataset = URIRef("urn:simone:document/pkg:dataset")
+        dataset = URIRef("urn:kglit4cat:document/pkg:dataset")
         self.assertEqual(
             set(graph.objects(dataset, QUDT.unit)),
             {Literal("m^2/g"), Literal("relative pressure (p/p0)"), Literal("nm"), URIRef("http://qudt.org/vocab/unit/NanoM")},
         )
-        self.assertNotIn(URIRef("urn:simone:document/"), set(graph.all_nodes()))
+        self.assertNotIn(URIRef("urn:kglit4cat:document/"), set(graph.all_nodes()))
         self.assertTrue(graph.isomorphic(Graph().parse(data=export.contents["jsonld"], format="json-ld")))
         # The ungrounded values are reported, not silently accepted.
         report = export.shacl_report
@@ -523,10 +523,10 @@ class IriSlotExportTests(unittest.TestCase):
 
         graph = Graph().parse(data=export.contents["ttl"], format="turtle")
         self.assertEqual(
-            set(graph.objects(URIRef("urn:simone:document/pkg:dataset"), URIRef("https://example.org/used"))),
+            set(graph.objects(URIRef("urn:kglit4cat:document/pkg:dataset"), URIRef("https://example.org/used"))),
             {
-                URIRef("urn:simone:document/sample%201"),
-                URIRef("urn:simone:document/pkg:entity:other"),
+                URIRef("urn:kglit4cat:document/sample%201"),
+                URIRef("urn:kglit4cat:document/pkg:entity:other"),
                 URIRef("https://example.org/x%5Ey"),
                 Literal("free text"),
             },
