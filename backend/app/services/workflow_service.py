@@ -101,8 +101,13 @@ class WorkflowService(
         await self._ensure_chat_model_available()
 
         if not resume:
-            self._clear_downstream_extraction_outputs(data_package_id)
-            self._clear_prompt_diagnostics(data_package_id)
+            # Clears this branch's evidence, profile, grounding and result
+            # artifacts (prompt diagnostics included); other branches keep theirs.
+            self._clear_downstream_extraction_outputs(
+                data_package_id,
+                chunking_strategy=chunking_strategy,
+                chat_model=chat_model,
+            )
             self._clear_evidence_token_usage(
                 data_package_id,
                 chunking_strategy=chunking_strategy,
@@ -262,7 +267,7 @@ class WorkflowService(
             self.output_repository.clear_initial_context(data_package_id)
             self._clear_initial_context_token_usage(data_package_id)
         else:
-            self._clear_prompt_diagnostics(data_package_id)
+            self._clear_prompt_diagnostics(data_package_id, stage="overview")
 
         await self.task_registry.create_task(
             coro=self._run_initial_context_task(data_package_id=data_package_id),
@@ -854,24 +859,43 @@ class WorkflowService(
         self,
         *,
         data_package_id: str,
+        chunking_strategy: str | None = None,
+        chat_model: str | None = None,
     ) -> tuple[TaskStatus, ExtractionRunProgress | None]:
         if self.task_registry is None:
             return TaskStatus.UNKNOWN, None
 
-        state = self._load_run_state_or_none(data_package_id)
-        task_name = self._extraction_task_name(
-            data_package_id,
-            state.chunking_strategy if state else "semantic",
-            state.chat_model if state else self._current_chat_model(),
-        )
+        branch = self._pause_branch(data_package_id, chunking_strategy, chat_model)
+        if branch is None:
+            return await self.get_extraction_progress(
+                data_package_id=data_package_id,
+                chunking_strategy=chunking_strategy,
+                chat_model=chat_model,
+            )
+        branch_strategy, branch_model = branch
+        task_name = self._extraction_task_name(data_package_id, branch_strategy, branch_model)
         task_info = self.task_registry.get_task_info(task_name)
         if task_info is None or task_info.status != TaskStatus.RUNNING:
-            return await self.get_extraction_progress(data_package_id=data_package_id)
+            return await self.get_extraction_progress(
+                data_package_id=data_package_id,
+                chunking_strategy=branch_strategy,
+                chat_model=branch_model,
+            )
 
         await self.task_registry.cancel_task(task_name)
 
-        if state is None:
-            return await self.get_extraction_progress(data_package_id=data_package_id)
+        # Read the state after cancelling, so the task's last writes are kept.
+        state = self._load_run_state_or_none(
+            data_package_id,
+            chunking_strategy=branch_strategy,
+            chat_model=branch_model,
+        )
+        if state is None or state.chunking_strategy != branch_strategy:
+            return await self.get_extraction_progress(
+                data_package_id=data_package_id,
+                chunking_strategy=branch_strategy,
+                chat_model=branch_model,
+            )
 
         for chunk_result in state.chunk_results:
             if chunk_result.status == "running":
@@ -884,7 +908,11 @@ class WorkflowService(
             processed_chunks=self._completed_chunk_count(state),
             total_chunks=len(state.chunk_results),
             interim_evidence_context=self._merged_completed_evidence_context_or_none(state)
-            or self._load_evidence_context_or_none(data_package_id),
+            or self._load_evidence_context_or_none(
+                data_package_id,
+                chunking_strategy=branch_strategy,
+                chat_model=branch_model,
+            ),
             vocab_query_config=state.vocab_query_config,
             ranked_files=state.ranked_files,
             initial_file_summaries=state.initial_file_summaries,
@@ -912,12 +940,53 @@ class WorkflowService(
             current_chunk=None,
             warnings=self._load_warnings_or_empty(data_package_id),
         )
-        self._update_progress(data_package_id, progress)
+        self._update_progress(data_package_id, progress, task_name=task_name)
         next_task_info = self.task_registry.get_task_info(task_name)
         return (
             next_task_info.status if next_task_info else TaskStatus.CANCELLED,
             progress,
         )
+
+    def _pause_branch(
+        self,
+        data_package_id: str,
+        chunking_strategy: str | None,
+        chat_model: str | None,
+    ) -> tuple[str, str] | None:
+        """Pick the (chunking strategy, chat model) branch whose evidence run to pause.
+
+        An explicit strategy names the branch. Without one, the package's running
+        evidence run is used, so a pause request without a branch still reaches a
+        fixed_tokens or non-default-model run.
+        """
+        if chunking_strategy:
+            return chunking_strategy, chat_model or self._current_chat_model() or "default-model"
+        running = [
+            branch
+            for branch in self._running_evidence_branches(data_package_id)
+            if chat_model is None or branch[1] == chat_model
+        ]
+        if not running:
+            return None
+        if len(running) > 1:
+            names = ", ".join(f"{strategy}/{model}" for strategy, model in running)
+            raise ValueError(
+                f"Several extraction runs are active for '{data_package_id}' ({names}); "
+                "pass chunking_strategy and chat_model to choose one."
+            )
+        return running[0]
+
+    def _running_evidence_branches(self, data_package_id: str) -> list[tuple[str, str]]:
+        if self.task_registry is None:
+            return []
+        prefix = f"extraction:evidence:{data_package_id}:"
+        branches: list[tuple[str, str]] = []
+        for task_info in self.task_registry.get_all_running_tasks():
+            name = task_info.task.get_name()
+            if name.startswith(prefix):
+                strategy, _, model = name[len(prefix):].partition(":")
+                branches.append((strategy, model))
+        return branches
 
     async def get_extraction_result(
         self,
@@ -2192,19 +2261,26 @@ class WorkflowService(
         self,
         data_package_id: str,
         progress: ExtractionRunProgress,
+        *,
+        task_name: str | None = None,
     ) -> None:
         if self.task_registry is None:
             return
-        state = self._load_run_state_or_none(data_package_id)
-        current_task = asyncio.current_task()
-        current_name = current_task.get_name() if current_task is not None else ""
-        stage = "profile" if current_name.startswith(f"extraction:profile:{data_package_id}:") else "evidence"
-        task_name = self._extraction_task_name(
-            data_package_id,
-            state.chunking_strategy if state else "semantic",
-            state.chat_model if state else self._current_chat_model(),
-            stage=stage,
-        )
+        if task_name is None:
+            current_task = asyncio.current_task()
+            current_name = current_task.get_name() if current_task is not None else ""
+            if current_name.startswith(
+                (f"extraction:evidence:{data_package_id}:", f"extraction:profile:{data_package_id}:")
+            ):
+                # Inside an extraction task its own name is the branch being run.
+                task_name = current_name
+            else:
+                state = self._load_run_state_or_none(data_package_id)
+                task_name = self._extraction_task_name(
+                    data_package_id,
+                    state.chunking_strategy if state else "semantic",
+                    state.chat_model if state else self._current_chat_model(),
+                )
         self.task_registry.update_progress(
             task_name,
             progress.model_dump(mode="json"),

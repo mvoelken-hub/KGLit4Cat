@@ -163,6 +163,78 @@ class FileSystemExtractionOutputRepositoryTests(unittest.TestCase):
             self.assertNotIn("profile_draft", index["by_stage"])
             self.assertIn("evidence_notes", index["by_stage"])
 
+    def test_overview_prompt_clear_keeps_branch_prompts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = FileSystemExtractionOutputRepository(Path(directory))
+            workflow_id = "test_workflow"
+            chat_model = "model:tag"
+
+            repo.append_prompt_diagnostic(
+                workflow_id=workflow_id,
+                chat_model=chat_model,
+                diagnostic={
+                    "operation_id": "initial_file_summary__README.md",
+                    "agent_name": "initial_file_summary",
+                    "attempts": [],
+                },
+            )
+            repo.append_prompt_diagnostic(
+                workflow_id=workflow_id,
+                chat_model=chat_model,
+                diagnostic={"operation_id": "chunk/a", "agent_name": "chunk_extraction", "attempts": []},
+            )
+            overview_prompts = repo._overview_dir(workflow_id, chat_model) / "prompts"
+            evidence_prompts = repo._branch_dir(workflow_id, "evidence_notes", "semantic", chat_model) / "prompts"
+            self.assertTrue(overview_prompts.exists())
+            self.assertTrue(evidence_prompts.exists())
+
+            repo.clear_prompt_diagnostics(workflow_id, chat_model=chat_model, stage="overview")
+
+            self.assertFalse(overview_prompts.exists())
+            self.assertTrue(evidence_prompts.exists())
+
+    def test_clear_extraction_downstream_for_branch_keeps_other_branches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = FileSystemExtractionOutputRepository(Path(directory))
+            workflow_id = "test_workflow"
+            chat_model = "model:tag"
+            for strategy in ("semantic", "fixed_tokens"):
+                repo.save_generated_final_draft(
+                    workflow_id=workflow_id,
+                    document={"id": strategy},
+                    chat_model=chat_model,
+                    chunking_strategy=strategy,
+                )
+                repo.append_prompt_diagnostic(
+                    workflow_id=workflow_id,
+                    chat_model=chat_model,
+                    chunking_strategy=strategy,
+                    diagnostic={"operation_id": "chunk/a", "agent_name": "chunk_extraction", "attempts": []},
+                )
+            repo.save_extraction_warnings(workflow_id=workflow_id, warnings=["warning"])
+
+            repo.clear_extraction_downstream(
+                workflow_id,
+                chunking_strategy="fixed_tokens",
+                chat_model=chat_model,
+            )
+
+            workflow_dir = repo._workflow_dir(workflow_id)
+            self.assertEqual(
+                repo.load_generated_final_draft(workflow_id, chat_model, chunking_strategy="semantic")["id"],
+                "semantic",
+            )
+            self.assertTrue(
+                (repo._branch_dir(workflow_id, "evidence_notes", "semantic", chat_model) / "prompts").exists()
+            )
+            with self.assertRaises(FileNotFoundError):
+                repo.load_generated_final_draft(workflow_id, chat_model, chunking_strategy="fixed_tokens")
+            self.assertFalse((workflow_dir / "profile_draft" / "fixed_tokens").exists())
+            self.assertFalse((workflow_dir / "evidence_notes" / "fixed_tokens").exists())
+            self.assertEqual(repo.load_extraction_warnings(workflow_id), [])
+            index = json.loads((workflow_dir / "artifact_index.json").read_text(encoding="utf-8"))
+            self.assertEqual({entry["strategy"] for entry in index["artifacts"]}, {"semantic"})
+
     def test_extraction_result_writes_and_clears_new_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = FileSystemExtractionOutputRepository(Path(directory))

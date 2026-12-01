@@ -253,12 +253,23 @@ async def get_orientation_stage_progress(
 @router.post("/workflows/{data_package_id}/pause", response_model=ExtractionProgressResponse)
 async def pause_extraction(
     data_package_id: str,
+    chunking_strategy: Literal["semantic", "fixed_tokens"] | None = None,
+    chat_model: str | None = None,
     workflow_service: WorkflowService = Depends(get_workflow_service),
 ) -> ExtractionProgressResponse:
-    status_value, progress = await workflow_service.pause_extraction(
-        data_package_id=data_package_id,
-    )
-    return ExtractionProgressResponse(status=status_value, progress=progress)
+    """Pause a running evidence extraction.
+
+    Without chunking_strategy the package's single running evidence run is paused.
+    """
+    try:
+        status_value, progress = await workflow_service.pause_extraction(
+            data_package_id=data_package_id,
+            chunking_strategy=chunking_strategy,
+            chat_model=chat_model,
+        )
+        return ExtractionProgressResponse(status=status_value, progress=progress)
+    except Exception as exc:
+        _raise_extraction_error(exc)
 
 
 @router.patch("/stages/grounding/{data_package_id}/config", response_model=ExtractionProgressResponse)

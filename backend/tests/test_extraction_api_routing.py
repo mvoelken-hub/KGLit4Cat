@@ -28,6 +28,18 @@ class FailedInitialContextWorkflowService(FakeWorkflowService):
         raise InitialContextFailedError("Initial file understanding failed for all 2 file(s)")
 
 
+class PauseRecordingWorkflowService(FakeWorkflowService):
+    def __init__(self, error: Exception | None = None):
+        self.pause_kwargs: dict | None = None
+        self.error = error
+
+    async def pause_extraction(self, **kwargs):
+        self.pause_kwargs = kwargs
+        if self.error is not None:
+            raise self.error
+        return TaskStatus.CANCELLED, None
+
+
 def make_test_client(fake_service: FakeWorkflowService) -> TestClient:
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
@@ -68,6 +80,30 @@ class ExtractionApiRoutingTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertIn("failed for all 2", response.json()["detail"])
+
+    def test_pause_passes_requested_branch(self):
+        service = PauseRecordingWorkflowService()
+        client = make_test_client(service)
+
+        response = client.post(
+            "/api/v1/extraction/workflows/package-id/pause",
+            params={"chunking_strategy": "fixed_tokens", "chat_model": "gemma4:26b"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "cancelled")
+        self.assertEqual(
+            service.pause_kwargs,
+            {"data_package_id": "package-id", "chunking_strategy": "fixed_tokens", "chat_model": "gemma4:26b"},
+        )
+
+    def test_ambiguous_pause_maps_to_client_error(self):
+        client = make_test_client(PauseRecordingWorkflowService(ValueError("Several extraction runs are active")))
+
+        response = client.post("/api/v1/extraction/workflows/package-id/pause")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Several extraction runs", response.json()["detail"])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 [project]
 name = "KGLit4Cat"
 version = "0.1.0"
-description = "My thesis work contributes an automated extraction approach that turns heterogeneous catalysis research data into structured, reusable, and FAIR-compliant datasets."
+description = "Automated metadata extraction that turns heterogeneous catalysis research data into structured, reusable, and FAIR-compliant datasets."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

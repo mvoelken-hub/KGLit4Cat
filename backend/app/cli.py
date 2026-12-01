@@ -617,7 +617,8 @@ def _resolve_workflow_datasets(dataset_args: list[str], all_datasets: bool = Fal
     missing: list[str] = []
 
     if all_datasets:
-        candidates.extend(sorted(DATASETS_DIR.glob("*.zip")))
+        # Datasets usually sit in their own subfolder (data/datasets/<technique>/<name>.zip).
+        candidates.extend(sorted(DATASETS_DIR.rglob("*.zip")))
     else:
         for raw_arg in dataset_args:
             arg = raw_arg.strip()
@@ -1314,7 +1315,7 @@ def main(ctx: typer.Context) -> None:
 @app.command("workflow")
 def workflow(
     datasets: list[str] = typer.Argument(None, help="Dataset ZIP names, paths, or glob patterns under data/datasets"),
-    all_datasets: bool = typer.Option(False, "--all", help="Run every ZIP dataset in data/datasets"),
+    all_datasets: bool = typer.Option(False, "--all", help="Run every ZIP dataset below data/datasets, subfolders included"),
     profile: str | None = typer.Option(
         None,
         "--profile",

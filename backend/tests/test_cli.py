@@ -56,18 +56,21 @@ def test_resolve_workflow_datasets_supports_exact_glob_absolute_and_dedup(monkey
 
 def test_resolve_workflow_datasets_all(monkeypatch, tmp_path: Path) -> None:
     datasets_dir = tmp_path / "datasets"
-    datasets_dir.mkdir()
-    first = datasets_dir / "a.zip"
-    second = datasets_dir / "b.zip"
-    ignored = datasets_dir / "readme.txt"
-    first.write_bytes(b"one")
-    second.write_bytes(b"two")
+    (datasets_dir / "UV Vis").mkdir(parents=True)
+    (datasets_dir / "NMR" / "raw").mkdir(parents=True)
+    top_level = datasets_dir / "a.zip"
+    in_subfolder = datasets_dir / "UV Vis" / "UV_Vis.zip"
+    nested = datasets_dir / "NMR" / "raw" / "spectra.zip"
+    ignored = datasets_dir / "UV Vis" / "readme.txt"
+    top_level.write_bytes(b"one")
+    in_subfolder.write_bytes(b"two")
+    nested.write_bytes(b"three")
     ignored.write_text("nope", encoding="utf-8")
     monkeypatch.setattr(cli, "DATASETS_DIR", datasets_dir)
 
+    # Path ordering is case-insensitive on Windows, so compare with the same sort.
     assert cli._resolve_workflow_datasets([], all_datasets=True) == [
-        first.resolve(),
-        second.resolve(),
+        path.resolve() for path in sorted([top_level, in_subfolder, nested])
     ]
 
 

@@ -939,7 +939,7 @@ export function App() {
     const packageId = selectedPackageId;
     setBusy('pause');
     try {
-      const { status, progress } = await pauseExtraction(packageId);
+      const { status, progress } = await pauseExtraction(packageId, chunkViewStrategy, workflowChatModel);
       if (selectedPackageIdRef.current !== packageId) return;
       setPatchStatus(status);
       setWorkflowProgress(progress ? { ...progress } : null);

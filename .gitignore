@@ -198,24 +198,10 @@ frontend/*.tsbuildinfo
 frontend/vite.config.js
 frontend/vite.config.d.ts
 
-# Thesis
-*.aux
-*.bbl
-*.blg
-*.fdb_latexmk
-*.fls
-*.run.xml
-*.synctex.gz
-*.bcf
-main.toc
-*.xdv
-main.log
-main.pdf
-latexmkrc
+# Neo4j backups (kglit4cat backup-neo4j)
 .backups/
-main.out
 
+# Local agent tooling and scratch files
 .codex/hooks.json
 .headroom/
-literature/
 tmp/

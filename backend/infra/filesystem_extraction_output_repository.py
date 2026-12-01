@@ -69,6 +69,7 @@ GROUNDED_FINAL_DRAFT_FILE = "grounded_final_draft.json"
 ARTIFACT_INDEX_FILE = "artifact_index.json"
 DOCUMENT_EXPORT_DIR = "export"
 DOCUMENT_EXPORT_EXTENSIONS = {"yaml": ".yaml", "jsonld": ".jsonld", "ttl": ".ttl", "shacl": ".shacl.json"}
+DOWNSTREAM_STAGES = ("evidence_notes", "profile_draft", "grounding", "result")
 
 
 class FileSystemExtractionOutputRepository:
@@ -750,7 +751,11 @@ class FileSystemExtractionOutputRepository:
         workflow_dir = self._workflow_dir(workflow_id)
         if not workflow_dir.exists():
             return
-        if stage is not None and chunking_strategy is not None:
+        if stage == "overview":
+            prompts_dir = self._overview_dir(workflow_id, chat_model) / PROMPTS_DIR
+            if prompts_dir.is_dir():
+                _remove_tree(prompts_dir)
+        elif stage is not None and chunking_strategy is not None:
             prompts_dir = (
                 self._branch_dir(workflow_id, stage, chunking_strategy, chat_model)
                 / PROMPTS_DIR
@@ -779,17 +784,41 @@ class FileSystemExtractionOutputRepository:
             path.unlink(missing_ok=True)
         self._write_artifact_index(workflow_dir)
 
-    def clear_extraction_downstream(self, workflow_id: str) -> None:
+    def clear_extraction_downstream(
+        self,
+        workflow_id: str,
+        *,
+        chunking_strategy: str | None = None,
+        chat_model: str | None = None,
+    ) -> None:
+        """Remove evidence, profile, grounding and result artifacts.
+
+        With a chunking strategy only that strategy/model branch is removed, so a
+        rerun of one branch keeps the results of the others. Without one, every
+        branch of the workflow is removed.
+        """
         workflow_dir = self._workflow_dir(workflow_id)
         if not workflow_dir.exists():
             return
-        for name in ("evidence_notes", "profile_draft", "grounding", "result"):
-            path = workflow_dir / name
+        for stage in DOWNSTREAM_STAGES:
+            if chunking_strategy is None:
+                path = workflow_dir / stage
+            else:
+                path = self._branch_dir(workflow_id, stage, chunking_strategy, chat_model)
             if path.exists():
                 _remove_tree(path)
+            if chunking_strategy is not None:
+                self._remove_empty_dirs(path.parent, stop=workflow_dir)
+        # Warnings are stored once per workflow; the rerun writes its own.
         for path in (workflow_dir / EXTRACTION_WARNINGS_FILE, workflow_dir / ARTIFACT_INDEX_FILE):
             path.unlink(missing_ok=True)
         self._write_artifact_index(workflow_dir)
+
+    @staticmethod
+    def _remove_empty_dirs(path: Path, *, stop: Path) -> None:
+        while path != stop and path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+            path = path.parent
 
     def _overview_dir(self, workflow_id: str, chat_model: str | None = None) -> Path:
         return self._checked_dir(workflow_id, "overview", self._safe_model(chat_model))

@@ -609,8 +609,8 @@ export async function getInitialContextProgress(data_package_id: string): Promis
   return { status: payload.status, progress: payload.progress ?? null };
 }
 
-export async function pauseExtraction(data_package_id: string): Promise<{ status: WorkflowTaskStatus; progress?: ExtractionRunProgress | null }> {
-  const response = await fetch(apiBaseUrl + '/extraction/workflows/' + encodeURIComponent(data_package_id) + '/pause', {
+export async function pauseExtraction(data_package_id: string, chunking_strategy?: ChunkingStrategy, chat_model?: string | null): Promise<{ status: WorkflowTaskStatus; progress?: ExtractionRunProgress | null }> {
+  const response = await fetch(apiBaseUrl + '/extraction/workflows/' + encodeURIComponent(data_package_id) + '/pause' + buildQuery({ chunking_strategy, chat_model }), {
     method: 'POST',
   });
   const payload = await readJson(await response) as { status: WorkflowTaskStatus; progress?: ExtractionRunProgress | null };

@@ -2,3 +2,13 @@ node_modules
 dist
 .vite
 npm-debug.log*
+
+# Host outputs of `tsc -b` (also gitignored); the image runs its own build, and a
+# compiled vite.config.js would take precedence over vite.config.ts.
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+
+# Local environment files (the image gets VITE_API_BASE_URL as a build argument)
+.env
+.env.*
